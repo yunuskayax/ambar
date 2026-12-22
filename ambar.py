@@ -35,7 +35,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.4.0"
+SURUM = "2.5.0"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -1420,7 +1420,7 @@ def notlari_cek(hedef: Path, yerel_bak: Path | None = None, yeni: bool = False):
     return oturum
 
 
-def mibackup_cek(hedef: Path, secici=None):
+def mibackup_cek(hedef: Path, secici=None, cikar: bool = False):
     """
     Telefondaki MIUI / HyperOS (MiBackup) yedeklerini bilgisayara çeker.
 
@@ -1460,11 +1460,213 @@ def mibackup_cek(hedef: Path, secici=None):
         liste.append({"yol": y["yol"], "bicim": y["bicim"], "boyut": y["boyut"],
                       "tarih": y["tarih"], "dosyalar": y["dosyalar"]})
     (oturum / "mibackup_icerik.json").write_text(json.dumps(liste, ensure_ascii=False, indent=1), encoding="utf-8")
-    manifest_yaz(oturum, "mibackup", {"yedek_sayisi": len(liste)}, baslangic=bas)
+    print(">>> Yedekler çözümleniyor...")
+    ilerleme(None, "MiBackup çözümleniyor")
+    cozum = mibackup_coz(oturum, cikar=cikar)
+    manifest_yaz(oturum, "mibackup", {"yedek_sayisi": len(liste), "cozumleme": cozum}, baslangic=bas)
     manifest_bitir(oturum)
     sha_listesi(oturum)
     print(f"\nTAMAM: {oturum}")
     return oturum
+
+
+def miui_bak_coz(veri: bytes):
+    """
+    MIUI '.bak' dosyasını açar.
+
+    Biçim: "MIUI BACKUP\\n<sürüm>\\n<paket> <ad>\\n..." başlığı, ardından standart ANDROID BACKUP akışı
+    (tar; sürüme göre zlib ile sıkıştırılmış olabilir). (bilgi, [(ad, içerik)]) döndürür.
+    """
+    import io as _io
+    import tarfile
+
+    bilgi = {}
+    if veri[:11] == b"MIUI BACKUP":
+        satir = veri[:400].split(b"\n")
+        bilgi["miui_surum"] = satir[1].decode("utf-8", "replace").strip() if len(satir) > 1 else ""
+        if len(satir) > 2:
+            parca = satir[2].decode("utf-8", "replace").split(" ", 1)
+            bilgi["paket"] = parca[0]
+            bilgi["ad"] = parca[1] if len(parca) > 1 else ""
+    i = veri.find(b"ANDROID BACKUP")
+    if i < 0:
+        raise ValueError("Dosyada ANDROID BACKUP başlığı yok (şifreli veya farklı biçim)")
+    hdr = veri[i:].split(b"\n", 4)
+    bilgi["surum"] = hdr[1].decode().strip()
+    bilgi["sifreli"] = hdr[3].strip() != b"none"
+    if bilgi["sifreli"]:
+        raise ValueError(f"Yedek şifreli ({hdr[3].decode(errors='replace').strip()}); parolasız yedek alın")
+    yuk = zlib.decompress(hdr[4]) if hdr[2].strip() == b"1" else hdr[4]
+    ogeler = []
+    with tarfile.open(fileobj=_io.BytesIO(yuk)) as tf:
+        for u in tf.getmembers():
+            if u.isfile():
+                ogeler.append((u.name, tf.extractfile(u).read()))
+    return bilgi, ogeler
+
+
+def _mibackup_kayitlar(ham: bytes, kok_alan: int):
+    """MIUI yedeğindeki kayıt listesini verir: kök alan -> tekrarlı alan 1 -> kayıt."""
+    kok = _pb_dene(ham)
+    for alan, tip, v in kok or []:
+        if alan != kok_alan or tip != 2:
+            continue
+        for a2, t2, v2 in _pb_dene(v) or []:
+            if a2 == 1 and t2 == 2:
+                kay = _pb_dene(v2)
+                if kay:
+                    yield kay
+
+
+def _pb_alan(kayit, no, varsayilan=None):
+    """Protobuf kaydından tek alan (ilk değer)."""
+    for alan, _tip, v in kayit:
+        if alan == no:
+            return v
+    return varsayilan
+
+
+def _pb_metin(kayit, no):
+    v = _pb_alan(kayit, no)
+    return v.decode("utf-8", "replace") if isinstance(v, bytes) else None
+
+
+def mibackup_sms_coz(ham: bytes) -> list[dict]:
+    """
+    MIUI mesaj yedeğindeki SMS kayıtları -> content://sms biçimi (sms.json ile aynı alan adları).
+
+    Alan eşlemesi bağlı bir cihazda, yedekteki 101 kaydın telefonun kendi veritabanıyla karşılaştırılmasıyla
+    doğrulandı: 3=type, 4=address, 6=body, 7=date, 8=read, 11=date_sent (tarih ve numara 101/101 birebir).
+    """
+    out = []
+    for kay in _mibackup_kayitlar(ham, 4):          # SMS listesi kök alan 4'tedir
+        tarih, numara, govde = _pb_alan(kay, 7), _pb_metin(kay, 4), _pb_metin(kay, 6)
+        if not isinstance(tarih, int) or numara is None:
+            continue
+        out.append({"date": str(tarih), "date_sent": str(_pb_alan(kay, 11, "")),
+                    "address": numara, "body": govde,
+                    "type": str(_pb_alan(kay, 3, "")), "read": str(_pb_alan(kay, 8, "")),
+                    "kaynak": "MiBackup"})
+    return out
+
+
+MMS_ADRES_TURU = {137: "kimden", 151: "kime", 130: "bcc", 129: "cc"}
+
+
+def mibackup_mms_coz(ham: bytes) -> list[dict]:
+    """
+    MIUI mesaj yedeğindeki MMS kayıtları -> content://mms biçimi (mms.json ile aynı alan adları).
+
+    Alanlar Android MMS şemasıyla birebir örtüşür: 3=date (saniye), 4=date_sent, 5=msg_box, 6=read,
+    33=adres kayıtları (1=numara, 2=tür: 137 kimden / 151 kime / 130 bcc), 34=parçalar (2=içerik türü,
+    11=metin). Kayıt sayısı bağlı cihazda telefonun kendi MMS sayısıyla doğrulandı.
+    """
+    out = []
+    for kay in _mibackup_kayitlar(ham, 9):          # MMS listesi kök alan 9'dadır
+        tarih = _pb_alan(kay, 3)
+        if not isinstance(tarih, int) or not 1_000_000_000 < tarih < 2_000_000_000:
+            continue                             # MMS tarihi saniye cinsindendir
+        kimden, kime, metin, ekler = [], [], [], []
+        for a3, t3, v3 in kay:
+            if a3 == 33 and t3 == 2:                       # adresler
+                adr = _pb_dene(v3) or []
+                numara, tur = _pb_metin(adr, 1), _pb_alan(adr, 2)
+                if numara and numara != "insert-address-token":
+                    (kimden if tur == 137 else kime).append(numara)
+            elif a3 == 34 and t3 == 2:                     # parçalar
+                par = _pb_dene(v3) or []
+                ct = (_pb_metin(par, 2) or "").lower()
+                if ct == "text/plain":
+                    t = _pb_metin(par, 11)
+                    if t:
+                        metin.append(t)
+                elif ct and ct != "application/smil":
+                    ekler.append(_pb_metin(par, 3) or ct)
+        kutu = _pb_alan(kay, 5, "")
+        out.append({"date": str(tarih), "msg_box": str(kutu), "read": str(_pb_alan(kay, 6, "")),
+                    "address": ", ".join(kimden if str(kutu) == "1" else kime) or None,
+                    "body": "\n".join(metin) or None, "ekler": ekler, "kaynak": "MiBackup"})
+    return out
+
+
+def mibackup_coz(oturum: Path, cikar: bool = False) -> dict:
+    """
+    Çekilmiş MiBackup yedeklerini çözümler.
+
+    Her .bak dosyası açılır (zip içindekiler dahil); mesaj ve not yedekleri okunabilir kayıtlara
+    çevrilerek kayitlar/ altına yazılır, istenirse (cikar=True) uygulamaların yedekteki tüm dosyaları
+    cozulen/<paket>/ altına çıkarılır. Telefondaki ya da çekilen yedek değiştirilmez.
+    """
+    import json
+    import zipfile
+
+    klasor = oturum / "mibackup"
+    sms, mms, notlar, rapor = [], [], [], []
+    sayilar = {"bak": 0, "cozulen": 0, "cikarilan_dosya": 0}
+
+    def bak_isle(ad: str, veri: bytes, nereden: str):
+        sayilar["bak"] += 1
+        try:
+            bilgi, ogeler = miui_bak_coz(veri)
+        except Exception as e:
+            rapor.append(f"{nereden}{ad}: AÇILAMADI ({e})")
+            return
+        paket = bilgi.get("paket") or ad
+        ham = next((v for a, v in ogeler if "miui_bak" in a), None)
+        durum = []
+        if ham and paket == "com.android.mms":
+            s_ = mibackup_sms_coz(ham)
+            m_ = mibackup_mms_coz(ham)
+            sms.extend(s_)
+            mms.extend(m_)
+            durum.append(f"{len(s_)} SMS, {len(m_)} MMS")
+        elif ham and paket == "com.miui.notes":
+            gecici = oturum / "_not.bak"
+            gecici.write_bytes(veri)
+            try:
+                n_ = miui_notlari_coz(gecici)
+                notlar.extend(n_)
+                durum.append(f"{len(n_)} not")
+            except Exception as e:
+                durum.append(f"not çözülemedi ({e})")
+            finally:
+                gecici.unlink(missing_ok=True)
+        if cikar:
+            hedef = oturum / "cozulen" / guvenli_ad(paket)
+            for ic_ad, icerik in ogeler:
+                yol = hedef / ic_ad.replace("..", "_")
+                yol.parent.mkdir(parents=True, exist_ok=True)
+                yol.write_bytes(icerik)
+                sayilar["cikarilan_dosya"] += 1
+            durum.append(f"{len(ogeler)} dosya çıkarıldı")
+        if durum:
+            sayilar["cozulen"] += 1
+        rapor.append(f"{nereden}{ad}  [{paket}]  {', '.join(durum) or 'çözümlenmedi (ham dosya saklandı)'}")
+
+    for yol in sorted(klasor.glob("*")) if klasor.is_dir() else []:
+        if yol.suffix.lower() == ".zip":
+            print(f">>> Çözümleniyor: {yol.name}")
+            with zipfile.ZipFile(yol) as z:
+                for oge in z.namelist():
+                    if oge.lower().endswith(".bak"):
+                        bak_isle(Path(oge).name, z.read(oge), f"{yol.name} > ")
+        elif yol.is_dir():
+            print(f">>> Çözümleniyor: {yol.name}")
+            for b in sorted(yol.rglob("*.bak")):
+                bak_isle(b.name, b.read_bytes(), f"{yol.name} > ")
+
+    k = oturum / "kayitlar"
+    k.mkdir(exist_ok=True)
+    if sms:
+        (k / "sms.json").write_text(json.dumps(sms, ensure_ascii=False, indent=1), encoding="utf-8")
+    if mms:
+        (k / "mms.json").write_text(json.dumps(mms, ensure_ascii=False, indent=1), encoding="utf-8")
+    if notlar:
+        notlari_yaz(notlar, oturum / "notlar")
+    (oturum / "cozumleme.txt").write_text("\n".join(rapor) + "\n", encoding="utf-8")
+    print(f"    {sayilar['bak']} .bak dosyası işlendi; {len(sms)} SMS, {len(mms)} MMS, {len(notlar)} not çözüldü"
+          + (f", {sayilar['cikarilan_dosya']} dosya çıkarıldı" if cikar else ""))
+    return {"sms": len(sms), "mms": len(mms), "notlar": len(notlar), **sayilar}
 
 
 # ----------------------------------------------------------------- menü
@@ -1548,7 +1750,9 @@ def main():
     t.add_argument("--cikti", type=Path)
 
     alt.add_parser("kayitlar", help="Çağrı kaydı, SMS ve MMS'i al")
-    alt.add_parser("mibackup", help="Telefondaki MIUI (MiBackup) yedeklerini bul ve çek")
+    mb = alt.add_parser("mibackup", help="Telefondaki MIUI (MiBackup) yedeklerini bul, çek ve çöz")
+    mb.add_argument("--cikar", action="store_true",
+                    help="Yedekteki tüm uygulama dosyalarını da cozulen/ altına çıkar")
     g = alt.add_parser("agent", help="Ambar Agent ile çıkarma (rehber, takvim, MMS ekleri, uygulamalar)")
     g.add_argument("--dosyalar", action="store_true",
                    help="Telefondaki tüm dosyaları da çek (Android 11+: telefonda izin onayı gerekir)")
@@ -1597,7 +1801,7 @@ def main():
     elif a.komut == "kayitlar":
         kayitlar_cek(a.hedef)
     elif a.komut == "mibackup":
-        mibackup_cek(a.hedef)
+        mibackup_cek(a.hedef, cikar=a.cikar)
     elif a.komut == "agent":
         import ambar_agent
         if a.maske:

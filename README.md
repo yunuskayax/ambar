@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.4.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.5.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -69,7 +69,7 @@ Bir yöntem kartına tıklandığında işlem hemen başlamaz. Önce yöntemin n
 | **SIM Kart İmajı (UICC)** | USB SIM / akıllı kart okuyucudaki (PC/SC, CCID) kartın dosya sistemini çıkarır: ICCID, IMSI, kendi numarası, operatör, rehber (ADN ve USIM telefon defteri), FDN/SDN, son aranan numaralar, SIM'deki SMS'ler, son konum (LOCI/PSLOCI/EPSLOCI), yasaklı / tercih edilen ağlar. 2G SIM ve 3G/4G USIM desteklenir. Kart yalnızca okunur; PIN'in kalan deneme hakkı 1 ise PIN gönderilmez. Tüm komutlar `uicc_apdu.txt`'e kaydedilir |
 | **SIM Bilgisi (telefondan)** | Telefona takılı ve daha önce takılmış tüm SIM kartların kaydı (operatör, numara, ICCID, IMSI, Wi-Fi arama), SIM rehberi ve SIM SMS'leri. İnceleme ekranında çağrı ve mesajların hangi SIM'den yapıldığı gösterilir |
 | **WhatsApp Yedeği** | `com.whatsapp` klasörünü otomatik bulur ve dosya tarihlerini koruyarak çeker. Çoklu hesapta her hesap için ayrı, **Oxygen Forensic** ile açılabilen ZIP üretir |
-| **MIUI Yedeği (MiBackup)** | Telefonun kendi yedekleme uygulamasının yedeklerini bulur ve çeker. Yeni sürümler (HyperOS) yedeği tek bir **`<tarih>.zip`** olarak, eskiler tarih adlı klasörde **`.bak`** dosyaları olarak yazar; ikisi de bulunur, içindekiler listelenir, SHA-256 özeti çıkarılır |
+| **MIUI Yedeği (MiBackup)** | Telefonun kendi yedekleme uygulamasının yedeklerini bulur, çeker ve **çözümler** (SMS, MMS, notlar). Yeni sürümler (HyperOS) yedeği tek bir **`<tarih>.zip`** olarak, eskiler tarih adlı klasörde **`.bak`** dosyaları olarak yazar; ikisi de bulunur, içindekiler listelenir, SHA-256 özeti çıkarılır |
 | **Güncel Notlar** | Telefonda MIUI yedekleme ekranını açar, yeni not yedeğini otomatik algılar ve notları `notlar.txt` / `notlar.json` olarak kaydeder |
 | **Mevcut Not Yedeği** | Telefondaki en son MIUI not yedeğini (`Notlar(com.miui.notes).bak`) çeker ve çözer. Yedek ZIP içindeyse **yalnızca not dosyası** çıkarılır; GB'larca büyüklükteki yedeğin tamamı indirilmez |
 | **adb backup (tam)** | Klasik `.ab` yedeği; telefonda onay gerekir |
@@ -99,6 +99,24 @@ yöntemiyle bulunur ve çekilir. Yedeğin yeri ve biçimi sürüme göre değiş
 Dahili bellek ve takılı SD kart taranır; bulunan her yedeğin **içindeki dosyalar listelenir** (hangi uygulamanın
 yedeği, kaç bayt). **Mevcut Not Yedeği** yöntemi de bu listeyi kullanır: not yedeği bir ZIP'in içindeyse
 GB'larca büyüklükteki yedeğin tamamı indirilmez, telefonun kendi `unzip`'iyle **yalnızca not dosyası** çıkarılır.
+
+### Yedeğin çözümlenmesi
+
+Her `.bak` dosyası `MIUI BACKUP` başlığı altında standart bir `ANDROID BACKUP` akışıdır (tar). Ambar bunu açar ve
+tanıdığı verileri okunabilir kayıtlara çevirir:
+
+| Yedekteki dosya | Çıktı |
+|---|---|
+| `Mesajlar(com.android.mms).bak` | `kayitlar/sms.json` — numara, metin, tarih, yön, okundu |
+| `MMS(com.android.mms).bak` | `kayitlar/mms.json` — adresler (kimden/kime), metin parçaları, ekler, tarih |
+| `Notlar(com.miui.notes).bak` | `notlar.json` / `notlar.txt` |
+| Diğer uygulamalar | `--cikar` (veya "İçindeki tüm uygulama dosyalarını da çıkar") ile `cozulen/<paket>/` altına açılır |
+
+Çözümleme raporu `cozumleme.txt` dosyasına yazılır: hangi `.bak` açıldı, kaç kayıt çıktı, hangisi çözümlenemedi.
+Çözülen SMS/MMS kayıtları inceleme programının **Mesajlar** bölümünde görünür.
+
+> Alan eşlemesi bağlı bir cihazda doğrulandı: yedekten çözülen 101 SMS ve 9 MMS, telefonun kendi veritabanındaki
+> kayıt sayılarıyla ve tarih/numara değerleriyle birebir örtüştü.
 
 <p align="center">
   <img src="docs/yontem_mibackup.png" width="820" alt="MIUI Yedeği (MiBackup) yöntem sayfası">
@@ -275,7 +293,8 @@ python ambar.py agent                  # Ambar Agent: rehber, takvim, MMS ekleri
 python ambar.py agent --dosyalar       # ajanla kayıtlar + telefondaki tüm dosyalar (telefonda onay gerekir)
 python ambar.py whatsapp               # com.whatsapp klasörünü bul, çek, Oxygen ZIP üret
 python ambar.py whatsapp --kaynak /sdcard/Yedek/com.whatsapp
-python ambar.py mibackup               # telefondaki MIUI (MiBackup) yedeklerini bul ve çek
+python ambar.py mibackup               # MIUI (MiBackup) yedeklerini bul, çek ve çöz (SMS/MMS/notlar)
+python ambar.py mibackup --cikar       # yedekteki tüm uygulama dosyalarını da çıkar
 python ambar.py notlar --yeni          # telefonda güncel not yedeği aldır, sonra çek
 python ambar.py notlar                 # mevcut son not yedeğini çek
 python ambar.py notlar --dosya "Notlar(com.miui.notes).bak"
@@ -310,6 +329,9 @@ yedekler/
 ├── <model>_mibackup_<tarih>/
 │   ├── mibackup/<tarih>.zip      telefondaki yedeğin birebir kopyası
 │   ├── mibackup_icerik.json      her yedeğin içindeki dosyalar (ad, boyut)
+│   ├── kayitlar/sms.json         yedekten çözülen SMS ve MMS kayıtları
+│   ├── cozumleme.txt             hangi .bak çözüldü, kaç kayıt çıktı
+│   ├── cozulen/<paket>/          --cikar ile: uygulamaların yedekteki dosyaları
 │   └── SHA256.txt
 └── notlar_<tarih>/
     ├── notlar.txt

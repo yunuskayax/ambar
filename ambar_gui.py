@@ -705,6 +705,8 @@ class Uygulama(tk.Tk):
                       "bulup bilgisayara çıkarmak için tasarlanmıştır.",
                 maddeler=["Xiaomi / Redmi / POCO cihazlarda Ayarlar > Ek ayarlar > Yedekle ve geri yükle > "
                           "Mobil cihaz yolundan alınan yedekler aranır.",
+                          "Yedekteki mesaj ve not dosyaları çözümlenir: SMS, MMS (adres ve metin parçalarıyla) "
+                          "ve Xiaomi notları okunabilir kayıtlara çevrilip inceleme ekranında gösterilir.",
                           "Yeni sürümler (HyperOS) yedeği tek bir .zip dosyası olarak, eski sürümler tarih adlı "
                           "klasör içinde .bak dosyaları olarak yazar; ikisi de bulunur.",
                           "Dahili bellek ve takılı SD kart taranır; bulunan yedeklerin içindekiler listelenir.",
@@ -713,8 +715,12 @@ class Uygulama(tk.Tk):
                           "Yedek şifreliyse (telefonda parola konduysa) içeriği çözülemez; dosya yine de alınır.",
                           "Telefondaki yedek değiştirilmez, yalnızca kopyalanır ve SHA-256 özeti çıkarılır."],
                 telefon=True, eylemler=[
-                    ("MiBackup yedeklerini çıkart", "Bulunan yedeklerin bilgisayara kopyalanması", "E8F1",
-                     lambda h: core.mibackup_cek(h, secici=secici))])
+                    ("MiBackup yedeklerini çıkart ve çöz",
+                     "Yedekler kopyalanır; mesajlar ve notlar okunabilir kayıtlara çevrilir", "E8F1",
+                     lambda h: core.mibackup_cek(h, secici=secici)),
+                    ("İçindeki tüm uygulama dosyalarını da çıkar",
+                     "Her uygulamanın yedekteki dosyalarını cozulen/ altına açar (yer kaplar)", "E8B7",
+                     lambda h: core.mibackup_cek(h, secici=secici, cikar=True))])
         if a == "whatsapp":
             def secici(liste):
                 return self.ana_threadde(lambda: SecimPenceresi(self, liste).sonuc)
