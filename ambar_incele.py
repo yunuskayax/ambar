@@ -313,6 +313,53 @@ def maske_coz(ad: str, adaylar: dict):
     return next(iter(bulunan.values())) if len(bulunan) == 1 else (None, None)
 
 
+def _maske_deseni(ad: str, tek_sozcuk=False):
+    """'Fac***ok' -> eşleştirme deseni. tek_sozcuk: dosya içinde ararken boşlukları aşmasın."""
+    ara = r"[^\s\"'<>,;]*?" if tek_sozcuk else ".+"
+    return re.compile(ara.join(re.escape(x) for x in re.split(r"\*+", ad)), re.I)
+
+
+# Çözülmüş yedeklerde aranacak, metin içerme ihtimali olan dosyalar
+ADAY_UZANTI = {".xml", ".json", ".txt", ".ini", ".cfg", ".plist", ".html", ".js", ".csv", ".log", ".db",
+               ".sqlite", ".sqlite3", ".prefs", ".properties", ""}
+
+
+def _dosyalardan_adaylar(kok: Path, maskeli: list[str], sinir_bayt=400 * 1024 * 1024) -> dict:
+    """
+    Maskeli hesap adlarının açık karşılığını, çıkarmadaki uygulama verilerinde arar.
+
+    MiBackup çözümlemesiyle açılan uygulama verileri (cozulen/) ve yedekteki diğer küçük dosyalar taranır;
+    yalnızca maskeli değerin deseni aranır, bulunan değerler aday listesine eklenir. Taranan toplam
+    veri sinir_bayt ile sınırlıdır.
+    """
+    desenler = [(ad, _maske_deseni(ad, tek_sozcuk=True)) for ad in maskeli
+                if len(re.sub(r"\*+", "", ad)) >= 4]
+    if not desenler:
+        return {}
+    bulunan, okunan = {}, 0
+    klasorler = [k for k in (kok / "cozulen", kok / "agent", kok / "kayitlar") if k.is_dir()]
+    for klasor in klasorler:
+        for p in klasor.rglob("*"):
+            if okunan >= sinir_bayt:
+                return bulunan
+            try:
+                if not p.is_file() or p.suffix.lower() not in ADAY_UZANTI:
+                    continue
+                boyut = p.stat().st_size
+                if boyut > 8 * 1024 * 1024:            # büyük dosyalar atlanır
+                    continue
+                metin = p.read_bytes().decode("utf-8", "replace")
+            except OSError:
+                continue
+            okunan += boyut
+            for ad, desen in desenler:
+                for m in desen.finditer(metin):
+                    deger = m.group(0)
+                    if "*" not in deger and deger != ad:
+                        bulunan.setdefault(deger, f"cozulen/{p.name}")
+    return bulunan
+
+
 def _hesaplari_yaz(db, hesaplar: list, adaylar: dict):
     gorulen = set()
     for ad, tur, dosya in hesaplar:
@@ -712,6 +759,17 @@ def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
                                (paket, etiket.get(paket) or uygulama_adi(paket), surumler.get(paket), None if yukleyen == "null" else yukleyen,
                                 uid, 1 if paket in ucuncu else 0, 1 if apk_klasor.is_dir() else 0, apk_yol,
                                 sad, ilk, gnc))
+    # Uygulama adları da aday: "Fac***ok" -> Facebook, "Emoji&Fo***Keyboard" -> Emoji&Font Keyboard
+    try:
+        for (ad,) in db.execute("SELECT DISTINCT ad FROM uygulamalar WHERE ad IS NOT NULL AND ad <> ''"):
+            adaylar.setdefault(ad, "uygulama adı")
+    except sqlite3.Error:
+        pass
+    # Çözülmüş yedeklerdeki uygulama verilerinde ara (ör. Facebook kullanıcı numarası)
+    maskeli = sorted({a for a, _t, _d in hesaplar if "*" in a})
+    if maskeli:
+        for c in cikarmalar:
+            adaylar.update(_dosyalardan_adaylar(Path(c["yol"]), maskeli))
     _hesaplari_yaz(db, hesaplar, adaylar)
     _sim_tekille(db)
     _sim_etiketle(db)
