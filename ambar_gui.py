@@ -680,10 +680,11 @@ class Uygulama(tk.Tk):
                           "Bazı veriler cihaza göre alınamaz: Android 6 ve sonrasında tarayıcı verisi "
                           "paylaşılmaz, Google Mesajlar RCS'yi yalnızca kendi veritabanında tutar, Android 10 ve "
                           "sonrasında kayıtlı Wi-Fi ağları listelenmez. Alınamayanlar okunamayanlar.txt'ye yazılır.",
-                          "'Tüm dosyaları da çıkart' seçilirse 'Tüm dosyalara erişim' izni önce adb ile "
-                          "(appops) verilmeye çalışılır; bu çoğu cihazda telefonda onay gerektirmez. Olmazsa "
-                          "telefonda izin ekranı açılır: listeden Ambar Agent'ı seçip izni açın. İzin alınınca "
-                          "dahili bellekteki ve takılı SD karttaki tüm dosyalar USB üzerinden alınır.",
+                          "'Tüm dosyaları da çıkart' seçilirse 'Tüm dosyalara erişim' izni daha veri "
+                          "alınmadan, en başta istenir: önce adb ile (appops) verilmeye çalışılır, bu çoğu "
+                          "cihazda telefonda onay gerektirmez; olmazsa telefonda izin ekranı açılır ve listeden "
+                          "Ambar Agent'ı seçip izni açarsınız. İzin alınınca dahili bellekteki ve takılı SD "
+                          "karttaki tüm dosyalar USB üzerinden alınır.",
                           "Android 11 ve sonrasında Android/data ve Android/obb klasörleri bu izinle de okunamaz; "
                           "işletim sistemi engeller.",
                           "Ambar Agent'ın internet izni yoktur; veri yalnızca USB kablosu üzerinden, her oturumda "

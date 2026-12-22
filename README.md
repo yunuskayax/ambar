@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.7.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.8.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -62,7 +62,7 @@ Bir yöntem kartına tıklandığında işlem hemen başlamaz. Önce yöntemin n
 |---|---|
 | **Yedekleri İncele** | Alınan yedekleri tarayıcıda açan inceleme programı: cihaz bilgisi, çağrılar, mesajlar, kişiler, dosyalar, fotoğraf/video galerisi, zaman çizelgesi, istatistik, genel arama, delil etiketleme ve yazdırılabilir rapor |
 | **Komple Yedek** | Cihaz bilgileri, çağrı kaydı, SMS/MMS, `adb backup`, tüm dahili depolama (`/sdcard`), yüklü uygulamaların APK'ları ve tüm dosyaların SHA-256 özet listesi |
-| **Android Agent** | Telefona geçici olarak kurulan küçük bir ajan uygulamasıyla (`com.ambar.agent`, 20 KB) adb'nin tek başına okuyamadığı verileri çıkarır: **rehber** (kişi fotoğrafları, e-posta, kurum, adres, not, doğum günü, hesap), **takvim** (katılımcı ve hatırlatmalarla), çağrı kaydı, SMS, **MMS ekleri**, tüm uygulamaların gerçek adları ve simgeleri, hesaplar, eşleşmiş Bluetooth cihazları. İzinler `adb install -g` ile kurulumda verilir; ajanın internet izni yoktur, veri yalnızca USB üzerinden (adb yönlendirmesi + oturum anahtarı) aktarılır. İşlem sonunda ajan telefondan kaldırılır. Ham sağlayıcı satırları `agent/ham/*.jsonl` olarak saklanır |
+| **Android Agent** | Telefona geçici olarak kurulan küçük bir ajan uygulamasıyla (`com.ambar.agent`, 20 KB) adb'nin tek başına okuyamadığı verileri çıkarır: **rehber** (kişi fotoğrafları, e-posta, kurum, adres, not, doğum günü, hesap), **takvim** (katılımcı ve hatırlatmalarla), çağrı kaydı, SMS, **MMS ekleri**, tüm uygulamaların gerçek adları ve simgeleri, hesaplar, eşleşmiş Bluetooth cihazları. İzinler `adb install -g` ile kurulumda verilir; ajanın internet izni yoktur, veri yalnızca USB üzerinden (adb yönlendirmesi + oturum anahtarı) aktarılır. İşlem sonunda ajan telefondan kaldırılır (sorulur). Telefonda aktarımı gösteren canlı bir ekran açılır: aktarılan boyut ve o an okunan veri görünür. Ham sağlayıcı satırları `agent/ham/*.jsonl` olarak saklanır |
 | **Android Agent → ek kayıtlar** | Aynı oturumda: **tarayıcı** yer imleri ve gezinme geçmişi, **kullanıcı sözlüğü**, **medya üstverisi** (çekilme tarihi, GPS konumu, süre, çözünürlük, çöp kutusu), **RCS mesajları**, **Wi-Fi erişim noktaları** ve **sistem ayarları**. Cihazın paylaşmadıkları `okunamayanlar.txt`'ye nedeniyle yazılır |
 | **Android Agent → tüm dosyalar** | Aynı ajanla, **telefonda verilen onayla**, dahili bellekteki ve takılı SD karttaki **tüm dosyalar** ve yüklü uygulamaların **APK**'ları çekilir. Ayrıntı: [Tüm dosyaları ajanla çekme](#tüm-dosyaları-ajanla-çekme) |
 | **Çağrı ve Mesajlar** | Yalnızca çağrı kaydı, SMS ve MMS'i saniyeler içinde alır |
@@ -171,7 +171,7 @@ Android Agent yöntemindeki **Tüm dosyaları da çıkart** kartı (veya `python
 verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 
 1. Ajan kurulur ve kayıtlar (rehber, takvim, çağrı, SMS/MMS, uygulamalar) her zamanki gibi çıkarılır.
-2. **"Tüm dosyalara erişim" izni alınır.** Önce adb üzerinden verilir (`appops set ... MANAGE_EXTERNAL_STORAGE
+2. **"Tüm dosyalara erişim" izni, veri alınmadan önce alınır.** Önce adb üzerinden verilir (`appops set ... MANAGE_EXTERNAL_STORAGE
    allow`); adb kabuğu `UPDATE_APP_OPS_STATS` iznine sahip olduğu için bu çoğu cihazda telefonda onay gerektirmez.
    Çalışmazsa telefonda izin ekranı açılır: listeden **Ambar Agent**'ı seçip izni açın, program onayı bekler
    (varsayılan 5 dakika). Hangi yolun kullanıldığı yedeğin `ambar_bilgi.json` dosyasına yazılır.

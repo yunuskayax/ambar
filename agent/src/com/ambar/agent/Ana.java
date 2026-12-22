@@ -30,8 +30,16 @@ import android.os.Environment;
 import android.os.StatFs;
 import android.provider.Settings;
 import android.util.Base64;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -81,19 +89,18 @@ public class Ana extends Activity {
 
     volatile String anahtar;
     volatile LocalServerSocket sunucu;
-    TextView yazi;
+    TextView durumYazi, baytYazi;
+    Nabiz nabiz;
     volatile String durum = "Bilgisayar bağlantısı bekleniyor...";
     volatile long gonderilen = 0;
+
+    static final int TURUNCU = 0xFFF59E0B, LACIVERT = 0xFF0D2340, SOLUK = 0xFF6B7280, ARKA = 0xFFFFFFFF;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        yazi = new TextView(this);
-        yazi.setGravity(Gravity.CENTER);
-        yazi.setTextSize(18);
-        yazi.setPadding(40, 40, 40, 40);
-        setContentView(yazi);
+        setContentView(ekran());
         anahtar = getIntent().getStringExtra("anahtar");
         guncelle();
         new Thread(new Runnable() { public void run() { sun(); } }, "ambar-sunucu").start();
@@ -109,11 +116,117 @@ public class Ana extends Activity {
     void guncelle() {
         runOnUiThread(new Runnable() {
             public void run() {
-                yazi.setText("Ambar Agent\n\nVeriler USB kablosu üzerinden bilgisayara aktarılıyor.\n"
-                        + "Telefondaki hiçbir veri değiştirilmez.\nİşlem bitince uygulama otomatik kaldırılır.\n\n"
-                        + durum + "\n" + (gonderilen / 1024) + " KB gönderildi");
+                if (durumYazi == null) return;
+                durumYazi.setText(durum);
+                baytYazi.setText(boyut(gonderilen) + " aktarıldı");
             }
         });
+    }
+
+    static String boyut(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024 * 1024) return String.format("%.1f KB", b / 1024.0);
+        if (b < 1024L * 1024 * 1024) return String.format("%.1f MB", b / (1024.0 * 1024));
+        return String.format("%.2f GB", b / (1024.0 * 1024 * 1024));
+    }
+
+    int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    TextView metin(String s, float boyut, int renk, boolean kalin) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(boyut);
+        t.setTextColor(renk);
+        t.setGravity(Gravity.CENTER);
+        if (kalin) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    /** Ekranı kodla kurar (APK'da kaynak dosyası yok): başlık, canlı nabız, durum ve aktarım sayacı. */
+    View ekran() {
+        LinearLayout kok = new LinearLayout(this);
+        kok.setOrientation(LinearLayout.VERTICAL);
+        kok.setGravity(Gravity.CENTER);
+        kok.setBackgroundColor(ARKA);
+        kok.setPadding(dp(28), dp(36), dp(28), dp(36));
+
+        kok.addView(metin("Ambar Agent", 26, LACIVERT, true));
+        TextView alt = metin("Android Veri Alma Aracı", 14, SOLUK, false);
+        alt.setPadding(0, dp(4), 0, dp(24));
+        kok.addView(alt);
+
+        nabiz = new Nabiz(this);
+        kok.addView(nabiz, new LinearLayout.LayoutParams(dp(170), dp(170)));
+
+        durumYazi = metin(durum, 16, LACIVERT, true);
+        durumYazi.setPadding(0, dp(26), 0, dp(6));
+        kok.addView(durumYazi);
+
+        baytYazi = metin(boyut(0) + " aktarıldı", 14, TURUNCU, true);
+        kok.addView(baytYazi);
+
+        TextView not = metin("Veriler USB kablosu üzerinden bilgisayara aktarılıyor.\n"
+                + "Telefondaki hiçbir veri değiştirilmez.\n"
+                + "İşlem bitene kadar ekranı açık tutun ve kabloyu çıkarmayın.", 13, SOLUK, false);
+        not.setPadding(0, dp(28), 0, 0);
+        not.setLineSpacing(dp(4), 1f);
+        kok.addView(not);
+        return kok;
+    }
+
+    /** Aktarımı gösteren canlı çizim: dışa açılan halkalar ve dönen yay. */
+    class Nabiz extends View {
+        final Paint boya = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF cerceve = new RectF();
+        final Path ok = new Path();
+        final long baslangic = System.currentTimeMillis();
+
+        Nabiz(android.content.Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float gecen = (System.currentTimeMillis() - baslangic) / 1000f;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy);
+
+            for (int i = 0; i < 3; i++) {                       // dışa açılan halkalar
+                float f = ((gecen / 1.8f) + i / 3f) % 1f;
+                boya.setStyle(Paint.Style.STROKE);
+                boya.setStrokeWidth(r * 0.05f);
+                boya.setColor(TURUNCU);
+                boya.setAlpha((int) (170 * (1 - f)));
+                c.drawCircle(cx, cy, r * (0.42f + 0.55f * f), boya);
+            }
+
+            boya.setAlpha(255);                                 // dönen yay
+            boya.setColor(TURUNCU);
+            boya.setStrokeWidth(r * 0.08f);
+            boya.setStrokeCap(Paint.Cap.ROUND);
+            cerceve.set(cx - r * 0.40f, cy - r * 0.40f, cx + r * 0.40f, cy + r * 0.40f);
+            c.drawArc(cerceve, (gecen * 160f) % 360f, 110, false, boya);
+
+            boya.setStyle(Paint.Style.FILL);                    // ortadaki daire
+            boya.setColor(LACIVERT);
+            c.drawCircle(cx, cy, r * 0.30f, boya);
+
+            float a = r * 0.15f;                                // içeri aktarım oku
+            float kayma = (float) Math.sin(gecen * 3.2f) * r * 0.035f;
+            ok.reset();
+            ok.moveTo(cx - a, cy + kayma - a * 0.25f);
+            ok.lineTo(cx + a, cy + kayma - a * 0.25f);
+            ok.lineTo(cx, cy + kayma + a * 0.75f);
+            ok.close();
+            boya.setColor(Color.WHITE);
+            c.drawPath(ok, boya);
+            boya.setStyle(Paint.Style.STROKE);
+            boya.setStrokeWidth(r * 0.055f);
+            c.drawLine(cx, cy + kayma - a * 0.95f, cx, cy + kayma - a * 0.3f, boya);
+
+            postInvalidateOnAnimation();
+        }
     }
 
     @Override

@@ -183,6 +183,7 @@ class Agent:
                 cikti = (r.stdout or "") + (r.stderr or "")
                 if "Success" in cikti:
                     self.izinleri_ver()
+                    depolama_izni_ver()          # "tüm dosyalara erişim": mümkünse şimdiden verilsin
                     return
                 kod = next((k for k in KURULUM_HATALARI if k in cikti), None)
                 if kod == "INSTALL_FAILED_UPDATE_INCOMPATIBLE" and deneme == 0:
@@ -200,6 +201,7 @@ class Agent:
             raise AgentHatasi(mesaj + "\n\nElle kurulum da tamamlanmadı (süre doldu).")
         self.elle_kuruldu = True
         self.izinleri_ver()
+        depolama_izni_ver()
 
     def baslat(self):
         core.adb("shell", "input keyevent KEYCODE_WAKEUP")
@@ -590,14 +592,15 @@ def _kok_klasor(kok: dict) -> str:
     return "depolama_" + core.guvenli_ad(kok.get("ad") or Path(kok.get("yol", "kart")).name)
 
 
-def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300) -> dict:
+def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300, izin=None, izin_nasil=None) -> dict:
     """
     Telefondaki tüm dosyaları ajan üzerinden çeker (kullanıcı onayı gerekir).
 
     Çıktı: <oturum>/sdcard/... (ve varsa depolama_<kart>/...), dosya listesi agent/ham/dosyalar.jsonl,
     alınamayanlar cekilemeyenler.txt. Zaten çekilmiş ve boyutu aynı olan dosyalar atlanır.
     """
-    izin, izin_nasil = izin_bekle(ag, bekleme)
+    if izin is None:                                  # izin baştan alınmadıysa şimdi istenir
+        izin, izin_nasil = izin_bekle(ag, bekleme)
     kokler = [k for k in ag.json("kokler") if "_hata" not in k]
     if not kokler:
         print("    UYARI: depolama kökü bulunamadı, dosyalar alınamıyor.")
@@ -753,6 +756,16 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
         (oturum / "agent" / "bilgi.json").write_text(json.dumps(bilgi, ensure_ascii=False, indent=1), encoding="utf-8")
         verilmeyen = [p.split(".")[-1] for p, v in bilgi.get("izinler", {}).items() if not v]
         print(f"    Bağlandı: {bilgi.get('marka')} {bilgi.get('model')} (Android {bilgi.get('android')})")
+        dosya_izni = dosya_izni_nasil = None
+        if dosyalar:
+            # "Tüm dosyalara erişim" veri alınmadan önce istenir: kullanıcı en başta onaylar,
+            # çıkarmanın sonunda izin ekranı bekleyerek vakit kaybedilmez.
+            core.ilerleme(3, "Agent: dosya izni")
+            dosya_izni, dosya_izni_nasil = izin_bekle(ag, 300)
+            if dosya_izni:
+                verilmeyen = [x for x in verilmeyen if x != "MANAGE_EXTERNAL_STORAGE"]
+        else:   # dosya çıkarılmıyorsa bu izin gerekmez, uyarı olarak gösterilmez
+            verilmeyen = [x for x in verilmeyen if x != "MANAGE_EXTERNAL_STORAGE"]
         if verilmeyen:
             print(f"    UYARI: verilmeyen izinler: {', '.join(verilmeyen)}")
 
@@ -843,7 +856,8 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
             print(f"    {ad:<14} {len(kayit)} kayıt")
 
         if dosyalar:
-            sayilar["dosyalar"] = dosyalari_cek(ag, oturum)
+            sayilar["dosyalar"] = dosyalari_cek(ag, oturum, izin=dosya_izni,
+                                                izin_nasil=dosya_izni_nasil)
             hatalar = []
             core.ilerleme(None, "Agent: APK dosyaları")
             sayilar["apk"] = apk_cek(ag, oturum, uyg, hatalar)
