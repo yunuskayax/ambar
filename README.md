@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.9.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.9.1-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -112,7 +112,7 @@ tanıdığı verileri okunabilir kayıtlara çevirir:
 | `Notlar(com.miui.notes).bak` | `notlar.json` / `notlar.txt` |
 | Diğer uygulamalar | `--cikar` (veya "İçindeki tüm uygulama dosyalarını da çıkar") ile `cozulen/<paket>/` altına açılır |
 
-Çözümleme raporu `cozumleme.txt` dosyasına yazılır: hangi `.bak` açıldı, kaç kayıt çıktı, hangisi çözümlenemedi.
+Çözümleme raporu `cozumleme.txt` dosyasına yazılır: hangi `.bak` açıldı, kaç kayıt çıktı, hangisi çözümlenemedi. Android dosya adlarında Windows'un kabul etmediği karakterler olabilir (`files.v2:com.android.camera` gibi); bunlar `_` ile değiştirilir, özgün adlar `cozulen/_degisen_adlar.json`'a yazılır. Çok uzun yollar ve tek tek yazılamayan dosyalar işlemi durdurmaz, rapora geçer. Yedekler akış halinde okunur: birkaç GB'lık yedek belleğe alınmaz, ikinci çalıştırmada zaten çekilmiş yedek yeniden indirilmez.
 Çözülen SMS/MMS kayıtları inceleme programının **Mesajlar** bölümünde görünür.
 
 > Alan eşlemesi bağlı bir cihazda doğrulandı: yedekten çözülen 101 SMS ve 9 MMS, telefonun kendi veritabanındaki

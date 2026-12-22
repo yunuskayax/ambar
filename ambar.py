@@ -21,6 +21,7 @@ Kullanım:
 
 import argparse
 import datetime
+import io
 import os
 import shutil
 import re
@@ -35,7 +36,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.9.0"
+SURUM = "2.9.1"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -1454,9 +1455,12 @@ def mibackup_cek(hedef: Path, secici=None, cikar: bool = False):
     for y in yedekler:
         ad = Path(y["yol"]).name
         hedef_yol = oturum / "mibackup" / ad
-        print(f">>> Çekiliyor: {y['yol']} ({boyut_yaz(y['boyut'])})")
-        izlemeli(lambda: adb("pull", "-a", y["yol"], str(hedef_yol), kontrol=True),
-                 oturum / "mibackup", y["boyut"] or None, f"MiBackup {ad}")
+        if hedef_yol.exists() and y["boyut"] and hedef_yol.stat().st_size == y["boyut"]:
+            print(f">>> Zaten çekilmiş, atlanıyor: {ad} ({boyut_yaz(y['boyut'])})")
+        else:
+            print(f">>> Çekiliyor: {y['yol']} ({boyut_yaz(y['boyut'])})")
+            izlemeli(lambda: adb("pull", "-a", y["yol"], str(hedef_yol), kontrol=True),
+                     oturum / "mibackup", y["boyut"] or None, f"MiBackup {ad}")
         liste.append({"yol": y["yol"], "bicim": y["bicim"], "boyut": y["boyut"],
                       "tarih": y["tarih"], "dosyalar": y["dosyalar"]})
     (oturum / "mibackup_icerik.json").write_text(json.dumps(liste, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1468,6 +1472,132 @@ def mibackup_cek(hedef: Path, secici=None, cikar: bool = False):
     sha_listesi(oturum)
     print(f"\nTAMAM: {oturum}")
     return oturum
+
+
+WIN_YASAK = '<>:"|?*'
+WIN_AYRILMIS = {"CON", "PRN", "AUX", "NUL", "CLOCK$"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+
+
+def windows_guvenli_ad(ad: str) -> str:
+    """
+    Windows'ta kullanılamayan dosya adını düzeltir.
+
+    Android dosya adlarında ':' , '?' , '*' gibi karakterler olabilir (ör. Firebase'in
+    'files.v2:com.android.camera' klasörü); Windows bunları kabul etmez. Karakterler '_' ile
+    değiştirilir, sondaki nokta/boşluk atılır, ayrılmış adlara '_' eklenir. Özgün ad kaydedilir.
+    """
+    temiz = "".join("_" if (c in WIN_YASAK or ord(c) < 32) else c for c in ad).rstrip(" .")
+    if not temiz:
+        temiz = "_"
+    if temiz.split(".")[0].upper() in WIN_AYRILMIS:
+        temiz = "_" + temiz
+    return temiz
+
+
+def uzun_yol(p) -> str:
+    """Windows'ta 260 karakter sınırını aşan yollar için genişletilmiş biçim (\\?\\...)."""
+    y = os.path.abspath(str(p))
+    if os.name == "nt" and len(y) > 240 and not y.startswith("\\\\?\\"):
+        return "\\\\?\\" + y
+    return y
+
+
+def guvenli_cikar(kok: Path, ic_ad: str) -> tuple[Path, bool]:
+    """Arşiv içi yolu diske yazılabilir hale getirir. (yol, ad_degisti) döndürür."""
+    parcalar = [x for x in ic_ad.replace("\\", "/").split("/") if x not in ("", ".", "..")]
+    temiz = [windows_guvenli_ad(x) for x in parcalar] or ["_"]
+    return kok.joinpath(*temiz), temiz != parcalar
+
+
+class _ZincirAkis(io.RawIOBase):
+    """Önce elde kalan baytları, sonra kaynak dosyayı okutan akış."""
+
+    def __init__(self, bas: bytes, kaynak):
+        self._bas, self._kaynak = bas, kaynak
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = len(b)
+        if self._bas:
+            al = self._bas[:n]
+            self._bas = self._bas[len(al):]
+            b[:len(al)] = al
+            return len(al)
+        veri = self._kaynak.read(n)
+        b[:len(veri)] = veri
+        return len(veri)
+
+
+class _ZlibAkis(io.RawIOBase):
+    """zlib ile sıkıştırılmış akışı çözerek okutur (eski MIUI yedekleri)."""
+
+    def __init__(self, kaynak):
+        self._kaynak, self._coz, self._tampon, self._bitti = kaynak, zlib.decompressobj(), b"", False
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = len(b)
+        while len(self._tampon) < n and not self._bitti:
+            parca = self._kaynak.read(64 * 1024)
+            if not parca:
+                self._tampon += self._coz.flush()
+                self._bitti = True
+                break
+            self._tampon += self._coz.decompress(parca)
+        al = self._tampon[:n]
+        self._tampon = self._tampon[len(al):]
+        b[:len(al)] = al
+        return len(al)
+
+
+def _tek_uyeli_tar(ad: str, icerik: bytes) -> bytes:
+    """Tek dosyalık tar üretir (not çözücüsü ANDROID BACKUP biçimini bekler)."""
+    import tarfile
+
+    tampon = io.BytesIO()
+    with tarfile.open(fileobj=tampon, mode="w") as tf:
+        bilgi = tarfile.TarInfo(ad)
+        bilgi.size = len(icerik)
+        tf.addfile(bilgi, io.BytesIO(icerik))
+    return tampon.getvalue()
+
+
+def miui_bak_ac(f):
+    """
+    MIUI '.bak' dosyasını akış olarak açar: (bilgi, tarfile) döndürür.
+
+    Yedekler birkaç GB olabildiği için dosya belleğe alınmaz; başlık okunduktan sonra tar akışı
+    doğrudan okunur (tarfile 'r|' akış kipi: üyeler sırayla gezilir).
+    """
+    import tarfile
+
+    bas = f.read(4096)
+    bilgi = {}
+    if bas[:11] == b"MIUI BACKUP":
+        satir = bas.split(b"\n")
+        bilgi["miui_surum"] = satir[1].decode("utf-8", "replace").strip() if len(satir) > 1 else ""
+        if len(satir) > 2:
+            parca = satir[2].decode("utf-8", "replace").split(" ", 1)
+            bilgi["paket"] = parca[0]
+            bilgi["ad"] = parca[1] if len(parca) > 1 else ""
+    i = bas.find(b"ANDROID BACKUP")
+    if i < 0:
+        raise ValueError("Dosyada ANDROID BACKUP başlığı yok (şifreli veya farklı biçim)")
+    hdr = bas[i:].split(b"\n", 4)
+    if len(hdr) < 5:
+        raise ValueError("ANDROID BACKUP başlığı eksik")
+    bilgi["surum"] = hdr[1].decode().strip()
+    bilgi["sifreli"] = hdr[3].strip() != b"none"
+    if bilgi["sifreli"]:
+        raise ValueError(f"Yedek şifreli ({hdr[3].decode(errors='replace').strip()}); parolasız yedek alın")
+    akis = io.BufferedReader(_ZincirAkis(hdr[4], f))
+    if hdr[2].strip() == b"1":
+        akis = io.BufferedReader(_ZlibAkis(akis))
+    return bilgi, tarfile.open(fileobj=akis, mode="r|")
 
 
 def miui_bak_coz(veri: bytes):
@@ -1601,18 +1731,48 @@ def mibackup_coz(oturum: Path, cikar: bool = False) -> dict:
     import zipfile
 
     klasor = oturum / "mibackup"
-    sms, mms, notlar, rapor = [], [], [], []
+    sms, mms, notlar, rapor, ad_kayit = [], [], [], [], []
     sayilar = {"bak": 0, "cozulen": 0, "cikarilan_dosya": 0}
 
-    def bak_isle(ad: str, veri: bytes, nereden: str):
+    def bak_isle(ad: str, ac, nereden: str):
+        """ac(): .bak dosyasını okumak için bir dosya nesnesi döndürür (akış; belleğe alınmaz)."""
         sayilar["bak"] += 1
+        hedef = None
+        yazilan = basarisiz = 0
+        ham = None
         try:
-            bilgi, ogeler = miui_bak_coz(veri)
+            with ac() as f:
+                bilgi, tf = miui_bak_ac(f)
+                paket = bilgi.get("paket") or ad
+                if cikar:
+                    hedef = oturum / "cozulen" / guvenli_ad(paket)
+                for uye in tf:                      # akış kipi: üyeler sırayla
+                    if not uye.isfile():
+                        continue
+                    icerik = None
+                    if "miui_bak" in uye.name and uye.size <= 64 * 1024 * 1024:
+                        icerik = tf.extractfile(uye).read()
+                        ham = icerik
+                    if hedef is None:
+                        continue
+                    yol, degisti = guvenli_cikar(hedef, uye.name)
+                    try:
+                        os.makedirs(uzun_yol(yol.parent), exist_ok=True)
+                        with open(uzun_yol(yol), "wb") as cikti:
+                            if icerik is not None:
+                                cikti.write(icerik)
+                            else:
+                                shutil.copyfileobj(tf.extractfile(uye), cikti, 1024 * 1024)
+                        yazilan += 1
+                        if degisti:
+                            ad_kayit.append({"paket": paket, "arsiv_yolu": uye.name,
+                                             "yazilan": str(yol.relative_to(oturum))})
+                    except OSError as e:
+                        basarisiz += 1
+                        rapor.append(f"    yazılamadı: {uye.name}  ({str(e)[:120]})")
         except Exception as e:
             rapor.append(f"{nereden}{ad}: AÇILAMADI ({e})")
             return
-        paket = bilgi.get("paket") or ad
-        ham = next((v for a, v in ogeler if "miui_bak" in a), None)
         durum = []
         if ham and paket == "com.android.mms":
             s_ = mibackup_sms_coz(ham)
@@ -1622,7 +1782,8 @@ def mibackup_coz(oturum: Path, cikar: bool = False) -> dict:
             durum.append(f"{len(s_)} SMS, {len(m_)} MMS")
         elif ham and paket == "com.miui.notes":
             gecici = oturum / "_not.bak"
-            gecici.write_bytes(veri)
+            gecici.write_bytes(b"MIUI BACKUP\n2\ncom.miui.notes Notlar\n-1\n0\nANDROID BACKUP\n5\n0\nnone\n"
+                               + _tek_uyeli_tar("apps/com.miui.notes/miui_bak/_tmp_bak", ham))
             try:
                 n_ = miui_notlari_coz(gecici)
                 notlar.extend(n_)
@@ -1632,13 +1793,8 @@ def mibackup_coz(oturum: Path, cikar: bool = False) -> dict:
             finally:
                 gecici.unlink(missing_ok=True)
         if cikar:
-            hedef = oturum / "cozulen" / guvenli_ad(paket)
-            for ic_ad, icerik in ogeler:
-                yol = hedef / ic_ad.replace("..", "_")
-                yol.parent.mkdir(parents=True, exist_ok=True)
-                yol.write_bytes(icerik)
-                sayilar["cikarilan_dosya"] += 1
-            durum.append(f"{len(ogeler)} dosya çıkarıldı")
+            sayilar["cikarilan_dosya"] += yazilan
+            durum.append(f"{yazilan} dosya çıkarıldı" + (f", {basarisiz} dosya yazılamadı" if basarisiz else ""))
         if durum:
             sayilar["cozulen"] += 1
         rapor.append(f"{nereden}{ad}  [{paket}]  {', '.join(durum) or 'çözümlenmedi (ham dosya saklandı)'}")
@@ -1649,11 +1805,11 @@ def mibackup_coz(oturum: Path, cikar: bool = False) -> dict:
             with zipfile.ZipFile(yol) as z:
                 for oge in z.namelist():
                     if oge.lower().endswith(".bak"):
-                        bak_isle(Path(oge).name, z.read(oge), f"{yol.name} > ")
+                        bak_isle(Path(oge).name, lambda o=oge, z=z: z.open(o), f"{yol.name} > ")
         elif yol.is_dir():
             print(f">>> Çözümleniyor: {yol.name}")
             for b in sorted(yol.rglob("*.bak")):
-                bak_isle(b.name, b.read_bytes(), f"{yol.name} > ")
+                bak_isle(b.name, lambda q=b: open(q, "rb"), f"{yol.name} > ")
 
     k = oturum / "kayitlar"
     k.mkdir(exist_ok=True)
@@ -1664,6 +1820,9 @@ def mibackup_coz(oturum: Path, cikar: bool = False) -> dict:
     if notlar:
         notlari_yaz(notlar, oturum / "notlar")
     (oturum / "cozumleme.txt").write_text("\n".join(rapor) + "\n", encoding="utf-8")
+    if ad_kayit:        # Windows'ta değiştirilen adların özgün hâli
+        (oturum / "cozulen" / "_degisen_adlar.json").write_text(
+            json.dumps(ad_kayit, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"    {sayilar['bak']} .bak dosyası işlendi; {len(sms)} SMS, {len(mms)} MMS, {len(notlar)} not çözüldü"
           + (f", {sayilar['cikarilan_dosya']} dosya çıkarıldı" if cikar else ""))
     return {"sms": len(sms), "mms": len(mms), "notlar": len(notlar), **sayilar}
