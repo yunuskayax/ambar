@@ -5,6 +5,7 @@ import android.accounts.AccountManager;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -20,6 +21,9 @@ import android.net.wifi.ScanResult;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.telephony.SubscriptionInfo;
+import android.telephony.SubscriptionManager;
+import android.telephony.TelephonyManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -60,6 +64,8 @@ import java.util.LinkedHashSet;
  *   hesaplar              AccountManager hesapları
  *   bluetooth             eşleşmiş Bluetooth cihazları
  *   wifi                  Wi-Fi erişim noktaları: kayıtlı ağlar, bağlı ağ, görünen ağlar
+ *   sim                   SIM abonelikleri: numara, operatör, ICCID/IMSI (Android'in izin verdiği kadarıyla,
+ *                         dumpsys çıktısındaki maskeleme olmadan)
  *   dosya_izni durum      "tüm dosyalara erişim" izni var mı
  *   dosya_izni iste       telefonda izin ekranını açar (kullanıcı onayı); izin verilince liste/dosya çalışır
  *   kokler                depolama kökleri (dahili bellek, takılı SD kart) ve boyutları
@@ -186,6 +192,8 @@ public class Ana extends Activity {
                     bluetooth(out);
                 } else if (ad.equals("wifi")) {
                     wifi(out);
+                } else if (ad.equals("sim")) {
+                    sim(out);
                 } else if (ad.equals("dosya_izni")) {
                     dosyaIzni(out, arg);
                 } else if (ad.equals("kokler")) {
@@ -333,6 +341,79 @@ public class Ana extends Activity {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         bmp.compress(Bitmap.CompressFormat.PNG, 100, o);
         return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
+    }
+
+    /**
+     * SIM abonelikleri. Telefonun dumpsys çıktısı Android 14+ üzerinde numarayı, ICCID ve IMSI'yi maskeler
+     * (89...[****]); uygulama izniyle okunduğunda bu alanlar maskesiz gelir. ICCID/IMSI/IMEI Android 10 ve
+     * sonrasında yalnızca ayrıcalıklı uygulamalara açıktır: alınamayanlar JSON'a konmaz.
+     */
+    void sim(DataOutputStream out) throws Exception {
+        TelephonyManager tm = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
+        SubscriptionManager sm = Build.VERSION.SDK_INT >= 22
+                ? (SubscriptionManager) getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) : null;
+        boolean bulundu = false;
+        if (sm != null) {
+            java.util.List<SubscriptionInfo> liste = null;
+            try {
+                liste = sm.getActiveSubscriptionInfoList();
+            } catch (Exception e) {
+                hata(out, "abonelikler okunamadı: " + e.getMessage());
+            }
+            for (SubscriptionInfo i : liste == null ? new java.util.ArrayList<SubscriptionInfo>() : liste) {
+                JSONObject j = new JSONObject();
+                int sid = i.getSubscriptionId();
+                j.put("id", sid);
+                koy(j, "number", i.getNumber());
+                koy(j, "carrierName", i.getCarrierName());
+                koy(j, "displayName", i.getDisplayName());
+                koy(j, "countryIso", i.getCountryIso());
+                j.put("simSlotIndex", i.getSimSlotIndex());
+                try { koy(j, "iccId", i.getIccId()); } catch (Exception ignored) { }
+                try { j.put("isEmbedded", Build.VERSION.SDK_INT >= 28 && i.isEmbedded()); } catch (Exception ignored) { }
+                try { koy(j, "cardString", Build.VERSION.SDK_INT >= 29 ? i.getCardId() + "" : null); } catch (Exception ignored) { }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try { koy(j, "mcc", i.getMccString()); koy(j, "mnc", i.getMncString()); } catch (Exception ignored) { }
+                } else {
+                    koy(j, "mcc", i.getMcc() + "");
+                    koy(j, "mnc", i.getMnc() + "");
+                }
+                telefonAlanlari(j, tm, sid);
+                j.put("kaynak", "agent");
+                cerceve(out, j.toString().getBytes(UTF8));
+                bulundu = true;
+            }
+        }
+        if (!bulundu && tm != null) {                   // tek SIM / eski cihaz
+            JSONObject j = new JSONObject();
+            j.put("id", SubscriptionManager.getDefaultSubscriptionId());
+            telefonAlanlari(j, tm, -1);
+            j.put("kaynak", "agent");
+            cerceve(out, j.toString().getBytes(UTF8));
+        }
+    }
+
+    /** TelephonyManager alanları: Android sürümü ve izin elverdiği ölçüde doldurulur. */
+    void telefonAlanlari(JSONObject j, TelephonyManager tm, int sid) {
+        if (tm == null) return;
+        TelephonyManager t = tm;
+        try {
+            if (sid >= 0 && Build.VERSION.SDK_INT >= 24) t = tm.createForSubscriptionId(sid);
+        } catch (Exception ignored) { }
+        try { koy(j, "operator", t.getSimOperator()); } catch (Exception ignored) { }
+        try { koy(j, "operatorName", t.getSimOperatorName()); } catch (Exception ignored) { }
+        try { koy(j, "networkName", t.getNetworkOperatorName()); } catch (Exception ignored) { }
+        try { koy(j, "countryIso2", t.getSimCountryIso()); } catch (Exception ignored) { }
+        try { j.put("simState", t.getSimState()); } catch (Exception ignored) { }
+        try { j.put("phoneType", t.getPhoneType()); } catch (Exception ignored) { }
+        try { koy(j, "line1", t.getLine1Number()); } catch (Exception e) { j.remove("line1"); }
+        try { koy(j, "iccIdTm", t.getSimSerialNumber()); } catch (Exception ignored) { }   // Android 10+: ayrıcalıklı
+        try { koy(j, "imsi", t.getSubscriberId()); } catch (Exception ignored) { }         // Android 10+: ayrıcalıklı
+        try { koy(j, "imei", Build.VERSION.SDK_INT >= 26 ? t.getImei() : t.getDeviceId()); } catch (Exception ignored) { }
+    }
+
+    static void koy(JSONObject j, String ad, CharSequence v) throws org.json.JSONException {
+        if (v != null && v.length() > 0) j.put(ad, v.toString());
     }
 
     /**

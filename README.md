@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.1.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.2.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -100,7 +100,8 @@ cihaz paylaşmıyorsa nedeni `agent/okunamayanlar.txt`'ye yazılır (sessizce at
 | **Kullanıcı sözlüğü** | `kayitlar/sozluk.json` | Klavyeye eklenen kelimeler |
 | **Medya üstverisi** | `kayitlar/medya.json` | Çekilme tarihi, GPS konumu, süre, çözünürlük, albüm, çöp kutusundakiler |
 | Uygulamalar (gerçek ad, simge, sürüm, izinler) | `kayitlar/simgeler/`, `agent/ham/uygulamalar.jsonl` | |
-| Hesaplar, eşleşmiş Bluetooth cihazları | `agent/hesaplar.json`, `agent/bluetooth.json` | |
+| Hesaplar (**maskesiz**), eşleşmiş Bluetooth cihazları | `agent/hesaplar.json`, `agent/bluetooth.json` | AccountManager tam adresi verir; `dumpsys`'in `a***@x.com` kaydının yerine geçer |
+| **SIM abonelikleri (maskesiz)** | `kayitlar/sim_agent.json` | Numara, operatör, ülke; Android 9 ve öncesinde ICCID ve IMSI de |
 | **Wi-Fi erişim noktaları** | `kayitlar/wifi.json` | Bağlı ağ, çevredeki ağlar; kayıtlı ağlar Android 10 öncesinde. Parolalar için root gerekir |
 | **Sistem ayarları** | `agent/ham/ayarlar.jsonl` | Settings Global / Secure / System |
 | Tüm dosyalar ve APK'lar | `sdcard/`, `apk/` | Telefonda onay gerekir, aşağıya bakın |
@@ -168,7 +169,7 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 
 Dizin, etiketler ve notlar `%LOCALAPPDATA%\Ambar\incele` içinde tutulur; **delil klasörlerine hiçbir şey yazılmaz**.
 
-> **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). Ambar, hesap listesiyle birlikte diğer sistem dökümlerindeki adresleri de kaydeder (`kayitlar/hesap_kaynaklari.txt`); inceleme programı maskeli adı bunlarla eşleştirip tam adresi gösterir ve **Kaynak** sütununda nereden çözüldüğünü yazar. Eşleşme bulunamazsa "cihaz maskeledi" notu düşülür.
+> **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). **Android Agent** hesapları AccountManager'dan okuduğu için adresler maskesiz gelir ve maskeli kayıtların yerine geçer. Agent kullanılmadıysa Ambar, diğer sistem dökümlerindeki adresleri de kaydeder (`kayitlar/hesap_kaynaklari.txt`) ve inceleme programı maskeli adı bunlarla eşleştirir. **Kaynak** sütunu her kaydın nereden çözüldüğünü yazar; çözülemezse "cihaz maskeledi" notu düşülür.
 
 ### Dışa aktarma sihirbazı
 
@@ -301,7 +302,7 @@ WhatsApp'ta birden fazla hesap varsa ek hesabın verileri `WhatsApp/accounts/<id
 - **WhatsApp mesaj yedekleri** (`.crypt14` / `.crypt15`) şifrelidir. İnceleme programı 64 haneli anahtar veya anahtar dosyasıyla çözer; uçtan uca yedekte anahtar yerine **parola** seçildiyse yedek WhatsApp sunucusu olmadan çözülemez.
 - **Not yedekleri** MIUI / HyperOS yerel yedekleme biçimine göre çözülür. Başka marka not uygulamaları desteklenmez.
 - Şifreli `.ab` ve MIUI yedekleri çözülmez; yedeği alırken şifre koymayın.
-- **SIM bilgisi (telefondan):** Android 14 ve sonrası ICCID, IMSI ve numaranın son hanelerini maskeler; tam değerler için kartı kart okuyucuyla (UICC) okuyun. SIM kart imajında rehber, SMS ve konum dosyaları için kartın PIN'i gerekir (PIN kapalıysa gerekmez). eSIM okunamaz.
+- **SIM bilgisi (telefondan):** Android 14 ve sonrası `dumpsys` çıktısında ICCID, IMSI ve numarayı maskeler. **Android Agent** bu alanları uygulama izniyle okur: **numara, operatör, ülke ve görünen ad maskesiz** gelir, Android 9 ve öncesinde ICCID ile IMSI de alınır. Android 10 ve sonrasında ICCID/IMSI/IMEI yalnızca ayrıcalıklı uygulamalara açık olduğu için bunlar maskeli kalır; tam değerler için kartı kart okuyucuyla (UICC) okuyun. SIM kart imajında rehber, SMS ve konum dosyaları için kartın PIN'i gerekir (PIN kapalıysa gerekmez). eSIM okunamaz.
 
 ## Exe derleme
 

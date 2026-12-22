@@ -357,6 +357,11 @@ def sim_abonelikleri(metin: str) -> list[dict]:
     return list(kayit.values())
 
 
+def _maskeli(v) -> bool:
+    """Android'in maskelediği değer: 89...[****] / ahmet***5@x.com gibi."""
+    return bool(v) and ("*" in str(v) or "…" in str(v))
+
+
 def _sim_satiri(a: dict, kaynak: str):
     bos = lambda v: None if v in (None, "", "null", "-1") else v
     yuva = _ms(a.get("simSlotIndex"))
@@ -390,6 +395,38 @@ def _sim_yaz(db, cid, kok: Path):
                    (cid, "SIM SMS", None, _ms(r.get("date")), SMS_TUR.get(r.get("type"), r.get("type")),
                     {"1": "Evet", "3": "Hayır"}.get(r.get("status")), r.get("address"), r.get("body"),
                     numara_anahtari(r.get("address")), r.get("sub_id")))
+    # Ambar Agent: numara / ICCID / IMSI maskesiz gelir, maskeli veya boş alanların yerine konur
+    AGENT_ALAN = [("numara", "number"), ("iccid", "iccId"), ("imsi", "imsi"), ("operator", "carrierName"),
+                  ("gorunen_ad", "displayName"), ("ulke", "countryIso"), ("kart", "cardString")]
+    AGENT_KOLON = ("id", "numara", "iccid", "imsi", "operator", "gorunen_ad", "ulke", "kart", "kaynak")
+    for a in _json(k / "sim_agent.json", []) or []:
+        sid = str(a.get("id") or "")
+        satir = db.execute(f"SELECT {', '.join(AGENT_KOLON)} FROM sim_kartlari WHERE cikarma=? AND sub_id=?",
+                           (cid, sid)).fetchone()
+        mevcut = dict(zip(AGENT_KOLON, satir)) if satir else None    # dizin kurulurken row_factory yok
+        if mevcut is None:
+            db.execute("INSERT INTO sim_kartlari(cikarma,sub_id,durum,operator,gorunen_ad,numara,iccid,imsi,"
+                       "mcc_mnc,ulke,tur,wifi_arama,kart,kaynak) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (cid, *_sim_satiri(a, "Ambar Agent (maskesiz)")))
+            continue
+        guncel, cozulen = {}, []
+        for kolon, alan in AGENT_ALAN:
+            yeni = (a.get(alan) or "").strip() if isinstance(a.get(alan), str) else a.get(alan)
+            eski = mevcut[kolon]
+            if yeni and (not eski or _maskeli(eski)) and not _maskeli(yeni):
+                guncel[kolon] = yeni
+                if _maskeli(eski):
+                    cozulen.append(kolon)
+        if guncel:
+            kaynak = (mevcut["kaynak"] or "").replace(" (Android maskeledi)", "")
+            if cozulen:
+                kaynak += f" (maske çözüldü: Ambar Agent - {', '.join(cozulen)})"
+            elif "Ambar Agent" not in kaynak:
+                kaynak += " + Ambar Agent"
+            guncel["kaynak"] = kaynak
+            db.execute("UPDATE sim_kartlari SET " + ", ".join(f"{x}=?" for x in guncel) + " WHERE id=?",
+                       (*guncel.values(), mevcut["id"]))
+
     # Kart okuyucu imajı (ambar_sim.py)
     u = _json(kok / "uicc.json", None)
     if not u:
@@ -578,6 +615,11 @@ def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
             if hp.exists():
                 metin = hp.read_text(encoding="utf-8", errors="replace")
                 hesaplar += [(a.strip(), t.strip(), f"{alt}/hesaplar.txt") for a, t in HESAP.findall(metin)]
+        # Ambar Agent AccountManager'dan okur: adresler MASKESİZ gelir (dumpsys'in a***@x.com'u yerine geçer)
+        for r in _json(kok / "agent" / "hesaplar.json", []) or []:
+            if r.get("ad"):
+                hesaplar.append((r["ad"].strip(), (r.get("tur") or "").strip(), "Ambar Agent (maskesiz)"))
+                adaylar.setdefault(r["ad"].strip(), "Ambar Agent")
             klasor = kok / alt
             if klasor.is_dir():
                 for tp in klasor.glob("*.txt"):

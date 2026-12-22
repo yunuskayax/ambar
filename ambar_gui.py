@@ -662,6 +662,11 @@ class Uygulama(tk.Tk):
                           "Ayrıca: tarayıcı yer imleri ve gezinme geçmişi, kullanıcı sözlüğü, medya dosyası "
                           "üstverisi (çekilme tarihi, konum, süre, çözünürlük; çöp kutusundakiler dahil), "
                           "RCS mesajları, Wi-Fi erişim noktaları ve sistem ayarları.",
+                          "Maskesiz okunur: telefonun kendi dökümlerinde maskelenen hesap adresleri "
+                          "(ahmet***5@gmail.com) ve SIM numarası/operatörü, ajan tarafından açık biçimde alınır; "
+                          "inceleme ekranında Kaynak sütunu maskenin neyle çözüldüğünü yazar. ICCID, IMSI ve IMEI "
+                          "Android 10 ve sonrasında yalnızca ayrıcalıklı uygulamalara açıktır: onlar için SIM Kart "
+                          "İmajı (UICC) yöntemini kullanın.",
                           "Bazı veriler cihaza göre alınamaz: Android 6 ve sonrasında tarayıcı verisi "
                           "paylaşılmaz, Google Mesajlar RCS'yi yalnızca kendi veritabanında tutar, Android 10 ve "
                           "sonrasında kayıtlı Wi-Fi ağları listelenmez. Alınamayanlar okunamayanlar.txt'ye yazılır.",

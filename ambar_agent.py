@@ -424,6 +424,29 @@ def rcs_oku(ag: Agent, ham: Path, notlar: list):
     return kayit
 
 
+def sim_oku(ag: Agent, ham: Path, notlar: list):
+    """
+    SIM abonelikleri (maskesiz). Telefonun dumpsys çıktısı Android 14+ üzerinde numarayı, ICCID ve IMSI'yi
+    maskeler; uygulama izniyle okunduğunda bu alanlar açık gelir. ICCID/IMSI Android 10 ve sonrasında
+    yalnızca ayrıcalıklı uygulamalara açıktır: gelmeyen alanlar boş bırakılır.
+    """
+    satir = ag.json("sim")
+    kayit = [r for r in satir if "_hata" not in r]
+    for r in satir:
+        if "_hata" in r:
+            notlar.append(f"sim: {r['_hata'][:140]}")
+    for r in kayit:                                    # alan adlarını dumpsys biçimine yaklaştır
+        r.setdefault("number", r.get("line1"))
+        r.setdefault("iccId", r.get("iccIdTm"))
+        r.setdefault("carrierName", r.get("operatorName") or r.get("networkName"))
+        r.setdefault("countryIso", r.get("countryIso2"))
+        if r.get("operator") and not (r.get("mcc") and r.get("mnc")):
+            r["mcc"], r["mnc"] = r["operator"][:3], r["operator"][3:]
+    if kayit:
+        _jsonl(ham / "sim.jsonl", kayit)
+    return kayit
+
+
 def wifi_oku(ag: Agent, ham: Path, notlar: list):
     """Wi-Fi erişim noktaları: bağlı ağ, kayıtlı ağlar (Android 10 öncesi) ve çevrede görünen ağlar."""
     satir = ag.json("wifi")
@@ -691,6 +714,7 @@ def agent_cek(hedef: Path, dosyalar: bool = False):
                                      ("medya", medya_oku, "medya.json", 88),
                                      ("rcs", rcs_oku, "rcs.json", 90),
                                      ("wifi", wifi_oku, "wifi.json", 92),
+                                     ("sim_agent", sim_oku, "sim_agent.json", 93),
                                      ("ayarlar", ayarlar_oku, None, 93)):
             core.ilerleme(yuzde, f"Agent: {ad}")
             try:
