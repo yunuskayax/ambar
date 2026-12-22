@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.8.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.9.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -193,8 +193,10 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 - Dosya listesi **izin verilmese de** alınabildiği kadar çıkarılır; okunamayan her öğe nedeniyle birlikte kaydedilir.
 - Aktarım yarıda kalırsa işlem yeniden çalıştırılabilir: boyutu tutan dosyalar atlanır, kalanlar çekilir.
 - Her dosya boyutuyla doğrulanır; eksik aktarılan dosya kaydedilmez, `cekilemeyenler.txt`'ye yazılır.
-- **Sınır:** Android 11 ve sonrasında `Android/data` ve `Android/obb` klasörleri bu izinle de okunamaz; işletim
-  sistemi tüm uygulamalara kapatmıştır. Bu klasörler için `adb backup` veya root gerekir.
+- `Android/data` ve `Android/obb` Android 11 ve sonrasında **uygulamalara** kapalıdır; ajan bu klasörleri
+  okuyamaz. Program bunları **adb ile çekerek tamamlar** (adb kabuğu çoğu cihazda okuyabilir): çıktıda aynı klasör
+  yapısı içinde yer alırlar ve kaç öğenin adb ile tamamlandığı yazılır. adb'nin de okuyamadığı dosyalar
+  `cekilemeyenler.txt`'ye nedeniyle yazılır; onlar için `adb backup`, MiBackup çözümlemesi veya root gerekir.
 - Dahili depolamayı yalnızca adb ile (ajan kurmadan) almak için **Komple Yedek** yöntemi kullanılabilir; ajanla
   çekme, adb'nin okuyamadığı dosyalar ve kullanıcı onayıyla erişilen alanlar için vardır.
 

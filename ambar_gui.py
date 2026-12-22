@@ -685,8 +685,9 @@ class Uygulama(tk.Tk):
                           "cihazda telefonda onay gerektirmez; olmazsa telefonda izin ekranı açılır ve listeden "
                           "Ambar Agent'ı seçip izni açarsınız. İzin alınınca dahili bellekteki ve takılı SD "
                           "karttaki tüm dosyalar USB üzerinden alınır.",
-                          "Android 11 ve sonrasında Android/data ve Android/obb klasörleri bu izinle de okunamaz; "
-                          "işletim sistemi engeller.",
+                          "Android 11 ve sonrasında Android/data ve Android/obb klasörleri uygulamalara "
+                          "kapalıdır (ajan da okuyamaz); program bu klasörleri adb ile çekerek tamamlar. "
+                          "adb'nin de okuyamadığı dosyalar cekilemeyenler.txt'ye yazılır.",
                           "Ambar Agent'ın internet izni yoktur; veri yalnızca USB kablosu üzerinden, her oturumda "
                           "değişen bir anahtarla aktarılır. Telefondaki hiçbir veri değiştirilmez."],
                 uyarilar=["İşlem bitince 'Ambar Agent kaldırılsın mı?' diye sorulur. Hayır derseniz uygulama "

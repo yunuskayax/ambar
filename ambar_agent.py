@@ -592,6 +592,43 @@ def _kok_klasor(kok: dict) -> str:
     return "depolama_" + core.guvenli_ad(kok.get("ad") or Path(kok.get("yol", "kart")).name)
 
 
+def _adb_ile_tamamla(kok_hedef: Path, kok_yol: str, eksik: list, hatalar: list) -> int:
+    """
+    Ajanın okuyamadığı yolları adb kabuğuyla çekmeyi dener.
+
+    Android 11 ve sonrasında Android/data ve Android/obb uygulamalara kapalıdır (ajan da okuyamaz),
+    ancak adb kabuğu çoğu cihazda bu klasörleri okuyabilir. Alınabilenler aynı klasör yapısına eklenir,
+    alınamayanlar cekilemeyenler.txt'ye yazılır.
+    """
+    alinan = 0
+    # iç içe girenleri ele: üst klasör zaten denenecekse alt yolları atla
+    yollar = sorted({u for u, _rel, _d, _h in eksik})
+    kok_olanlar = []
+    for u in yollar:
+        if not any(u.startswith(k + "/") for k in kok_olanlar):
+            kok_olanlar.append(u)
+    bilgi = {u: (rel, d) for u, rel, d, _h in eksik}
+    for uzak in kok_olanlar:
+        rel, klasor_mu = bilgi[uzak]
+        yerel = kok_hedef / rel
+        print(f"    adb ile deneniyor: {uzak}")
+        core.ilerleme(None, f"adb: {uzak}")
+        if klasor_mu:
+            alt_hatalar = []
+            yerel.mkdir(parents=True, exist_ok=True)
+            core.guvenli_pull(uzak, yerel, alt_hatalar)
+            hatalar.extend(alt_hatalar)
+            alinan += sum(1 for _ in yerel.rglob("*") if _.is_file())
+        else:
+            yerel.parent.mkdir(parents=True, exist_ok=True)
+            r = core.adb("pull", "-a", uzak, str(yerel))
+            if r.returncode == 0:
+                alinan += 1
+            else:
+                hatalar.append(f"{uzak}  (ajan: izin yok; adb: {(r.stderr or '').strip()[-80:]})")
+    return alinan
+
+
 def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300, izin=None, izin_nasil=None) -> dict:
     """
     Telefondaki tüm dosyaları ajan üzerinden çeker (kullanıcı onayı gerekir).
@@ -609,13 +646,13 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300, izin=None, izin_nasil=No
     ham = oturum / "agent" / "ham"
     ham.mkdir(parents=True, exist_ok=True)
     hatalar, toplam_dosya, toplam_bayt, atlanan = [], 0, 0, 0
-    listeler = []                                   # (kok, klasor, [(uzak, rel, boyut)])
+    listeler = []                                   # (kok, klasor, [(uzak, rel, boyut)], [okunamayanlar])
     with open(ham / "dosyalar.jsonl", "w", encoding="utf-8") as idx:
         for kok in kokler:
             yol, klasor = kok["yol"].rstrip("/"), _kok_klasor(kok)
             core.ilerleme(None, f"Agent: {yol} listeleniyor")
             print(f">>> {yol} listeleniyor...")
-            dosyalar, klasor_sayi, bayt = [], 0, 0
+            dosyalar, eksik, klasor_sayi, bayt = [], [], 0, 0
             for e in ag.json(f"liste {yol}"):
                 if "_hata" in e:
                     hatalar.append(f"{yol}  ({e['_hata']})")
@@ -626,22 +663,23 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300, izin=None, izin_nasil=No
                 if e.get("d"):
                     klasor_sayi += 1
                     if e.get("h"):
-                        hatalar.append(f"{yol}/{rel}/  ({e['h']})")
+                        eksik.append((f"{yol}/{rel}", rel, True, e["h"]))
                     continue
                 if e.get("h"):
-                    hatalar.append(f"{yol}/{rel}  ({e['h']})")
+                    eksik.append((f"{yol}/{rel}", rel, False, e["h"]))
                     continue
                 b = int(e.get("b") or 0)
                 dosyalar.append((f"{yol}/{rel}", rel, b))
                 bayt += b
-            print(f"    {len(dosyalar)} dosya, {klasor_sayi} klasör, {core.boyut_yaz(bayt)}")
-            listeler.append((yol, klasor, dosyalar))
+            print(f"    {len(dosyalar)} dosya, {klasor_sayi} klasör, {core.boyut_yaz(bayt)}"
+                  + (f"; {len(eksik)} öğe ajana kapalı" if eksik else ""))
+            listeler.append((yol, klasor, dosyalar, eksik))
             toplam_bayt += bayt
             toplam_dosya += len(dosyalar)
 
     print(f">>> Toplam {toplam_dosya} dosya ({core.boyut_yaz(toplam_bayt)}) çekiliyor...")
     alinan_bayt, alinan, son_bildirim = 0, 0, 0.0
-    for yol, klasor, dosyalar in listeler:
+    for yol, klasor, dosyalar, _eksik in listeler:
         kok_hedef = oturum / klasor
         for uzak, rel, boyut in dosyalar:
             yerel = kok_hedef / rel
@@ -664,6 +702,13 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300, izin=None, izin_nasil=No
                 son_bildirim = time.time()
                 y = min(99.0, alinan_bayt * 100 / toplam_bayt) if toplam_bayt else None
                 core.ilerleme(y, f"Agent: dosyalar {core.boyut_yaz(alinan_bayt)} / {core.boyut_yaz(toplam_bayt)}")
+    # Android 11+ : Android/data ve Android/obb uygulamalara kapalıdır, ama adb kabuğu çoğunu okuyabilir.
+    adb_alinan = 0
+    for yol, klasor, _dosyalar, eksik in listeler:
+        if eksik:
+            adb_alinan += _adb_ile_tamamla(oturum / klasor, yol, eksik, hatalar)
+    if adb_alinan:
+        print(f"    Ajana kapalı alanların {adb_alinan} öğesi adb ile tamamlandı.")
     if hatalar:
         with open(oturum / "cekilemeyenler.txt", "a", encoding="utf-8") as f:
             f.write("\n".join(hatalar) + "\n")
@@ -671,7 +716,8 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300, izin=None, izin_nasil=No
     print(f"    {alinan} dosya alındı" + (f", {atlanan} dosya zaten vardı" if atlanan else "")
           + f" ({core.boyut_yaz(alinan_bayt)})")
     return {"izin": izin, "izin_nasil": izin_nasil, "dosya": alinan, "atlanan": atlanan,
-            "bayt": alinan_bayt, "listelenen": toplam_dosya, "alinamayan": len(hatalar)}
+            "bayt": alinan_bayt, "listelenen": toplam_dosya, "alinamayan": len(hatalar),
+            "adb_ile": adb_alinan}
 
 
 def maske_cek(hedef: Path, kaldir_sor=None):
