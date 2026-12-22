@@ -8,9 +8,9 @@
 
 Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şey düzenli, doğrulanabilir ve dokunulmamış halde ambarınızda.
 
-Dahili depolama · Rehber, takvim, MMS ekleri ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
+Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.0.2-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.1.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -63,7 +63,8 @@ Bir yöntem kartına tıklandığında işlem hemen başlamaz. Önce yöntemin n
 | **Yedekleri İncele** | Alınan yedekleri tarayıcıda açan inceleme programı: cihaz bilgisi, çağrılar, mesajlar, kişiler, dosyalar, fotoğraf/video galerisi, zaman çizelgesi, istatistik, genel arama, delil etiketleme ve yazdırılabilir rapor |
 | **Komple Yedek** | Cihaz bilgileri, çağrı kaydı, SMS/MMS, `adb backup`, tüm dahili depolama (`/sdcard`), yüklü uygulamaların APK'ları ve tüm dosyaların SHA-256 özet listesi |
 | **Android Agent** | Telefona geçici olarak kurulan küçük bir ajan uygulamasıyla (`com.ambar.agent`, 20 KB) adb'nin tek başına okuyamadığı verileri çıkarır: **rehber** (kişi fotoğrafları, e-posta, kurum, adres, not, doğum günü, hesap), **takvim** (katılımcı ve hatırlatmalarla), çağrı kaydı, SMS, **MMS ekleri**, tüm uygulamaların gerçek adları ve simgeleri, hesaplar, eşleşmiş Bluetooth cihazları. İzinler `adb install -g` ile kurulumda verilir; ajanın internet izni yoktur, veri yalnızca USB üzerinden (adb yönlendirmesi + oturum anahtarı) aktarılır. İşlem sonunda ajan telefondan kaldırılır. Ham sağlayıcı satırları `agent/ham/*.jsonl` olarak saklanır |
-| **Android Agent → tüm dosyalar** | Aynı ajanla, **telefonda verilen onayla**, dahili bellekteki ve takılı SD karttaki **tüm dosyalar** çekilir. Ayrıntı: [Tüm dosyaları ajanla çekme](#tüm-dosyaları-ajanla-çekme) |
+| **Android Agent → ek kayıtlar** | Aynı oturumda: **tarayıcı** yer imleri ve gezinme geçmişi, **kullanıcı sözlüğü**, **medya üstverisi** (çekilme tarihi, GPS konumu, süre, çözünürlük, çöp kutusu), **RCS mesajları**, **Wi-Fi erişim noktaları** ve **sistem ayarları**. Cihazın paylaşmadıkları `okunamayanlar.txt`'ye nedeniyle yazılır |
+| **Android Agent → tüm dosyalar** | Aynı ajanla, **telefonda verilen onayla**, dahili bellekteki ve takılı SD karttaki **tüm dosyalar** ve yüklü uygulamaların **APK**'ları çekilir. Ayrıntı: [Tüm dosyaları ajanla çekme](#tüm-dosyaları-ajanla-çekme) |
 | **Çağrı ve Mesajlar** | Yalnızca çağrı kaydı, SMS ve MMS'i saniyeler içinde alır |
 | **SIM Kart İmajı (UICC)** | USB SIM / akıllı kart okuyucudaki (PC/SC, CCID) kartın dosya sistemini çıkarır: ICCID, IMSI, kendi numarası, operatör, rehber (ADN ve USIM telefon defteri), FDN/SDN, son aranan numaralar, SIM'deki SMS'ler, son konum (LOCI/PSLOCI/EPSLOCI), yasaklı / tercih edilen ağlar. 2G SIM ve 3G/4G USIM desteklenir. Kart yalnızca okunur; PIN'in kalan deneme hakkı 1 ise PIN gönderilmez. Tüm komutlar `uicc_apdu.txt`'e kaydedilir |
 | **SIM Bilgisi (telefondan)** | Telefona takılı ve daha önce takılmış tüm SIM kartların kaydı (operatör, numara, ICCID, IMSI, Wi-Fi arama), SIM rehberi ve SIM SMS'leri. İnceleme ekranında çağrı ve mesajların hangi SIM'den yapıldığı gösterilir |
@@ -84,6 +85,44 @@ Ek olarak:
 - **Uygulama simgeleri ve adları:** Yüklü uygulamaların kendi simgeleri ve (varsa Türkçe) görünen adları APK'nın tamamı çekilmeden, telefondaki `unzip` ile yalnızca kaynak tablosu ve simge dosyaları okunarak alınır. Klasik, uyarlanabilir (adaptive) ve vektör simgeler desteklenir; inceleme ekranında ve portable raporda gösterilir.
 - **Dokunulmayan orijinal kopya:** Çekilen klasörler hiç değiştirilmez. Oxygen için gereken düzenleme yalnızca ZIP'in içinde yapılır.
 
+## Android Agent'ın çıkardığı veriler
+
+Ajan, **Oxygen Forensic Android Agent**'ın veri türlerini karşılar. Her tür için telefonun sağlayıcısı sorgulanır;
+cihaz paylaşmıyorsa nedeni `agent/okunamayanlar.txt`'ye yazılır (sessizce atlanmaz).
+
+| Veri | Çıktı | Not |
+|---|---|---|
+| Rehber (fotoğraf, e-posta, kurum, adres, not, doğum günü) | `kayitlar/rehber.json` | |
+| Takvim (katılımcı ve hatırlatmalarla) | `kayitlar/takvim.json` | |
+| Çağrı kaydı, SMS, MMS ve ekleri | `kayitlar/cagrilar.json`, `sms.json`, `mms.json`, `mms_ekleri/` | |
+| **RCS mesajları ve ekleri** | `kayitlar/rcs.json` → inceleme ekranında Mesajlar | Samsung ve bazı ROM'lar; Google Mesajlar RCS'yi paylaşmaz (root gerekir) |
+| **Tarayıcı yer imleri, geçmiş, aramalar** | `kayitlar/tarayici.json` | Android 6 ve sonrasında tarayıcılar veriyi paylaşmaz |
+| **Kullanıcı sözlüğü** | `kayitlar/sozluk.json` | Klavyeye eklenen kelimeler |
+| **Medya üstverisi** | `kayitlar/medya.json` | Çekilme tarihi, GPS konumu, süre, çözünürlük, albüm, çöp kutusundakiler |
+| Uygulamalar (gerçek ad, simge, sürüm, izinler) | `kayitlar/simgeler/`, `agent/ham/uygulamalar.jsonl` | |
+| Hesaplar, eşleşmiş Bluetooth cihazları | `agent/hesaplar.json`, `agent/bluetooth.json` | |
+| **Wi-Fi erişim noktaları** | `kayitlar/wifi.json` | Bağlı ağ, çevredeki ağlar; kayıtlı ağlar Android 10 öncesinde. Parolalar için root gerekir |
+| **Sistem ayarları** | `agent/ham/ayarlar.jsonl` | Settings Global / Secure / System |
+| Tüm dosyalar ve APK'lar | `sdcard/`, `apk/` | Telefonda onay gerekir, aşağıya bakın |
+
+İnceleme programında bunlar **Tarayıcı**, **Medya bilgisi**, **Wi-Fi ağları** ve **Sözlük** bölümlerinde görünür;
+RCS mesajları Mesajlar bölümüne RCS kaynağıyla eklenir.
+
+### Telefon USB'den kuruluma izin vermiyorsa
+
+Bazı telefonlarda (özellikle Xiaomi / Redmi / POCO) **Geliştirici seçenekleri > "USB ile yükle"** seçeneği Mi hesabı
+istediği için açılamaz ve `adb install` reddedilir (`INSTALL_FAILED_USER_RESTRICTED`). Program bu durumda kendiliğinden
+elle kuruluma geçer:
+
+1. `ambar_agent.apk`, telefonun **İndirilenler** klasörüne `AmbarAgent.apk` olarak kopyalanır ve kurulum ekranı açılmaya
+   çalışılır.
+2. Telefonda **Dosyalar → İndirilenler → AmbarAgent.apk → Yükle** ("Yine de yükle") deyin.
+3. Program kurulumu bekler, görür görmez çıkarmaya kaldığı yerden devam eder ve **kopyalanan APK'yı telefondan siler**.
+
+> Elle kurulumda telefona tek bir dosya yazılır (`/sdcard/Download/AmbarAgent.apk`) ve işlem sonunda silinir. Bu durum
+> yedeğin `ambar_bilgi.json` dosyasına `elle_kurulum` ve `telefona_yazilan` alanlarıyla kaydedilir. Yöntem sayfasındaki
+> **Agent APK'sını telefona kopyala** kartıyla bu adım elle de yapılabilir.
+
 ## Tüm dosyaları ajanla çekme
 
 Android Agent yöntemindeki **Tüm dosyaları da çıkart** kartı (veya `python ambar.py agent --dosyalar`), kullanıcı
@@ -102,6 +141,7 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 |---|---|
 | `sdcard/` | Dahili belleğin kopyası (klasör yapısı ve dosya değişim tarihleri korunur) |
 | `depolama_<kart>/` | Takılı SD kartın kopyası |
+| `apk/<paket>/*.apk` | Yüklü uygulamaların APK dosyaları (Oxygen'deki "Application files") |
 | `agent/ham/dosyalar.jsonl` | Telefondaki tüm dosya ve klasörlerin listesi (yol, boyut, değişim zamanı, okunamayanlar dahil) |
 | `cekilemeyenler.txt` | İzin verilmediği veya okunamadığı için alınamayan öğeler |
 | `SHA256_tum_dosyalar.txt` | Alınan tüm dosyaların SHA-256 özetleri |
@@ -121,7 +161,7 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 - **Cihazlar:** Aynı telefonun komple, WhatsApp, kayıt ve not yedekleri tek cihaz altında birleşir.
 - **Cihaz paneli:** İstatistik, çıkarma bilgisi (başlangıç, bitiş, süre), sahip (hesaplar), **genel bilgi** (olay numarası, kanıt numarası, el koyma tarihi ve yeri, el koyan, mühür no vb. ve istenen kadar ek alan; raporların kapağına yazılır), cihaz bilgisi ve inceleyici notu.
 - **WhatsApp sohbetleri:** WhatsApp sayfasında yedeğin yanındaki **Anahtar gir** ile 64 haneli uçtan uca yedek anahtarı (crypt15) veya anahtar dosyası (`encrypted_backup.key`, ya da root ile alınmış `key` — crypt12/14) girilirse sohbetler çözülüp WhatsApp görünümünde açılır; medyalar yedekteki dosyalarla eşleştirilir. Anahtar saklanmaz; çözülen veritabanı `%LOCALAPPDATA%\Ambar\incele\whatsapp` altına yazılır.
-- **Genel bölümler:** Uygulamalar, Çağrılar, Dosyalar, Hesaplar, Kişiler, Mesajlar, Notlar ve Raporlar. Hepsinde arama, sıralama, sayfalama ve ayrıntı paneli var.
+- **Genel bölümler:** Uygulamalar, Çağrılar, Dosyalar, Hesaplar, Kişiler, Mesajlar, Notlar, Tarayıcı, Medya bilgisi, Wi-Fi ağları, Sözlük ve Raporlar. Hepsinde arama, sıralama, sayfalama ve ayrıntı paneli var.
 - **Analitik:** Genel arama, istatistik grafikleri, etiketli deliller, fotoğraf/video galerisi ve zaman çizelgesi.
 - **Uygulamalar:** Verisi bulunan uygulamalar. WhatsApp için her hesabın mesaj yedekleri ve medya klasörleri ayrı gösterilir.
 - **Delil etiketleme ve rapor:** Herhangi bir kayıt açıklamayla etiketlenebilir; özet rapor tarayıcıdan PDF olarak kaydedilebilir.
@@ -241,7 +281,7 @@ yedekler/
 │   └── SHA256.txt
 ├── <model>_agent_<tarih>/
 │   ├── kayitlar/                 rehber.json, takvim.json, cagrilar.json, sms.json, mms.json
-│   ├── agent/ham/                ham sağlayıcı satırları ve dosyalar.jsonl (dosya listesi)
+│   ├── agent/ham/                ham sağlayıcı satırları, ayarlar ve dosya listesi
 │   ├── sdcard/                   --dosyalar ile: dahili belleğin tamamı
 │   └── cekilemeyenler.txt
 └── notlar_<tarih>/

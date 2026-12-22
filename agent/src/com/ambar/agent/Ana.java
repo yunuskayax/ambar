@@ -16,6 +16,10 @@ import android.graphics.drawable.Drawable;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.Uri;
+import android.net.wifi.ScanResult;
+import android.net.wifi.WifiConfiguration;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -55,6 +59,7 @@ import java.util.LinkedHashSet;
  *   uygulamalar           yüklü paketler (ad, sürüm, kurulum zamanları, izinler, simge PNG base64)
  *   hesaplar              AccountManager hesapları
  *   bluetooth             eşleşmiş Bluetooth cihazları
+ *   wifi                  Wi-Fi erişim noktaları: kayıtlı ağlar, bağlı ağ, görünen ağlar
  *   dosya_izni durum      "tüm dosyalara erişim" izni var mı
  *   dosya_izni iste       telefonda izin ekranını açar (kullanıcı onayı); izin verilince liste/dosya çalışır
  *   kokler                depolama kökleri (dahili bellek, takılı SD kart) ve boyutları
@@ -179,6 +184,8 @@ public class Ana extends Activity {
                     hesaplar(out);
                 } else if (ad.equals("bluetooth")) {
                     bluetooth(out);
+                } else if (ad.equals("wifi")) {
+                    wifi(out);
                 } else if (ad.equals("dosya_izni")) {
                     dosyaIzni(out, arg);
                 } else if (ad.equals("kokler")) {
@@ -326,6 +333,70 @@ public class Ana extends Activity {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         bmp.compress(Bitmap.CompressFormat.PNG, 100, o);
         return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
+    }
+
+    /**
+     * Wi-Fi erişim noktaları. Android'in izin verdiği kadarı alınır:
+     * kayıtlı ağlar (Android 10 öncesi), o anda bağlı ağ ve çevrede görünen ağlar.
+     * Kayıtlı ağların parolaları yalnızca root ile okunabilir; burada yer almaz.
+     */
+    void wifi(DataOutputStream out) throws Exception {
+        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        if (wm == null) {
+            hata(out, "Wi-Fi servisi yok");
+            return;
+        }
+        try {
+            WifiInfo b = wm.getConnectionInfo();
+            if (b != null && b.getNetworkId() != -1) {
+                JSONObject j = new JSONObject();
+                j.put("kaynak", "bagli");
+                j.put("ad", b.getSSID() == null ? null : b.getSSID().replaceAll("^\"|\"$", ""));
+                j.put("bssid", b.getBSSID());
+                j.put("sinyal", b.getRssi());
+                j.put("hiz", b.getLinkSpeed());
+                j.put("gizli", b.getHiddenSSID());
+                j.put("ip", b.getIpAddress());
+                cerceve(out, j.toString().getBytes(UTF8));
+            }
+        } catch (Exception e) {
+            hata(out, "bağlı ağ okunamadı: " + e.getMessage());
+        }
+        try {                                   // Android 10+: yalnızca uygulamanın kendi ağları döner
+            java.util.List<WifiConfiguration> kayitli = wm.getConfiguredNetworks();
+            if (kayitli != null) {
+                for (WifiConfiguration c : kayitli) {
+                    JSONObject j = new JSONObject();
+                    j.put("kaynak", "kayitli");
+                    j.put("ad", c.SSID == null ? null : c.SSID.replaceAll("^\"|\"$", ""));
+                    j.put("bssid", c.BSSID);
+                    j.put("ag_no", c.networkId);
+                    j.put("gizli", c.hiddenSSID);
+                    j.put("durum", c.status);
+                    cerceve(out, j.toString().getBytes(UTF8));
+                }
+            }
+        } catch (Exception e) {
+            hata(out, "kayıtlı ağlar okunamadı (Android 10+ erişime kapatır): " + e.getMessage());
+        }
+        try {                                   // çevredeki ağlar: konum izni ve konum servisi gerekir
+            java.util.List<ScanResult> tarama = wm.getScanResults();
+            if (tarama != null) {
+                for (ScanResult r : tarama) {
+                    JSONObject j = new JSONObject();
+                    j.put("kaynak", "cevrede");
+                    j.put("ad", r.SSID);
+                    j.put("bssid", r.BSSID);
+                    j.put("sinyal", r.level);
+                    j.put("frekans", r.frequency);
+                    j.put("guvenlik", r.capabilities);
+                    if (Build.VERSION.SDK_INT >= 17) j.put("gorulme", r.timestamp);
+                    cerceve(out, j.toString().getBytes(UTF8));
+                }
+            }
+        } catch (Exception e) {
+            hata(out, "çevredeki ağlar okunamadı: " + e.getMessage());
+        }
     }
 
     // ------------------------------------------------------------------ dosyalar

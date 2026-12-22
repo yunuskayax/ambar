@@ -3,7 +3,8 @@
 Android Agent - telefona geçici olarak kurulan Ambar Agent uygulamasıyla veri çıkarma.
 
 adb'nin kendi yetkisiyle okunamayan verileri (rehber, takvim, kişi fotoğrafları, MMS ekleri, tüm uygulamaların
-gerçek adları ve simgeleri, eşleşmiş Bluetooth cihazları) uygulama izniyle okur.
+gerçek adları ve simgeleri, eşleşmiş Bluetooth cihazları, tarayıcı geçmişi ve yer imleri, kullanıcı sözlüğü,
+medya dosyası üstverisi, RCS mesajları, Wi-Fi erişim noktaları, sistem ayarları) uygulama izniyle okur.
 
 Telefondaki TÜM dosyalar da (dahili bellek ve takılı SD kart) ajan üzerinden çekilebilir. Bunun için Android 11 ve
 sonrasında kullanıcının telefonda "Tüm dosyalara erişim" iznini onaylaması gerekir: ajan izin ekranını açar,
@@ -11,6 +12,8 @@ bilgisayar onay verilene kadar bekler. İzin verilmezse yalnızca okunabilen dos
 
 Akış:
   1. adb install -r -g ambar_agent.apk   (-g: izinler kurulumda verilir, telefonda tek tek onay gerekmez)
+     Telefon USB'den kurulumu engelliyorsa (Xiaomi 'USB ile yükle' kapalı vb.) APK telefonun İndirilenler
+     klasörüne kopyalanır, kullanıcı elle kurar, program kurulumu bekler ve APK'yı telefondan siler.
   2. am start ... --es anahtar <rastgele>  (telefonda "Ambar Agent - veri aktarılıyor" ekranı görünür)
   3. adb forward tcp:N localabstract:ambar_agent  -> yalnızca USB üzerinden, oturum anahtarıyla bağlantı
   4. veriler okunur: ham satırlar agent/ham/*.jsonl, inceleme programının biçimi kayitlar/*.json
@@ -33,7 +36,28 @@ ETKINLIK = f"{PAKET}/.Ana"
 SOKET = "ambar_agent"
 IZINLER = ["READ_CONTACTS", "READ_CALL_LOG", "READ_SMS", "READ_CALENDAR", "GET_ACCOUNTS", "READ_PHONE_STATE",
            "READ_PHONE_NUMBERS", "READ_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO",
-           "ACCESS_MEDIA_LOCATION", "BLUETOOTH_CONNECT"]
+           "ACCESS_MEDIA_LOCATION", "BLUETOOTH_CONNECT", "ACCESS_WIFI_STATE", "ACCESS_FINE_LOCATION",
+           "ACCESS_COARSE_LOCATION", "NEARBY_WIFI_DEVICES"]
+
+
+# Aynı veri markaya göre farklı sağlayıcılarda durur: sırayla denenir, yanıt vereni kullanılır.
+TARAYICI_URI = [("content://browser/bookmarks", "Android Tarayıcı"),
+                ("content://com.android.browser/bookmarks", "Android Tarayıcı"),
+                ("content://com.sec.android.app.sbrowser.browser/bookmarks", "Samsung Internet"),
+                ("content://com.android.chrome.browser/bookmarks", "Chrome")]
+ARAMA_URI = [("content://browser/searches", "Android Tarayıcı")]
+SOZLUK_URI = [("content://user_dictionary/words", "Kullanıcı sözlüğü")]
+MEDYA_URI = [("goruntu", "content://media/external/images/media"),
+             ("video", "content://media/external/video/media"),
+             ("ses", "content://media/external/audio/media"),
+             ("indirilen", "content://media/external/downloads")]
+# RCS (Rich Communication Services): Samsung ve bazı ROM'lar sağlayıcı açar.
+# Google Mesajlar RCS'yi yalnızca kendi veritabanında tutar; root olmadan okunamaz.
+RCS_URI = [("content://im/chat", "RCS sohbet"), ("content://im/message", "RCS mesaj"),
+           ("content://im/messages", "RCS mesaj"), ("content://rcs/message", "RCS mesaj"),
+           ("content://rcs/chat", "RCS sohbet"), ("content://com.samsung.rcs/message", "RCS mesaj")]
+AYAR_URI = [("global", "content://settings/global"), ("secure", "content://settings/secure"),
+            ("system", "content://settings/system")]
 
 
 class AgentHatasi(RuntimeError):
@@ -59,6 +83,68 @@ KURULUM_HATALARI = {
 }
 
 
+ELLE_APK = "/sdcard/Download/AmbarAgent.apk"        # elle kurulum için telefona kopyalanan dosya
+
+
+def kurulu_mu() -> bool:
+    """Ambar Agent telefonda kurulu mu?"""
+    return PAKET in (core.adb("shell", f"pm list packages {PAKET}").stdout or "")
+
+
+def apk_telefona_kopyala(apk: Path | None = None) -> str:
+    """APK'yı telefonun İndirilenler klasörüne kopyalar (elle kurulum için). Telefona yazılan tek dosyadır."""
+    apk = apk or apk_yolu()
+    if not apk:
+        raise AgentHatasi("ambar_agent.apk bulunamadı (agent/derle.py ile derlenmeli).")
+    r = core.adb("push", str(apk), ELLE_APK)
+    cikti = (r.stdout or "") + (r.stderr or "")
+    if r.returncode != 0 and "1 file pushed" not in cikti:
+        raise AgentHatasi(f"APK telefona kopyalanamadı:\n{cikti.strip()[-300:]}")
+    return ELLE_APK
+
+
+def apk_telefondan_sil():
+    """Elle kurulum için kopyalanan APK'yı telefondan siler (başka hiçbir dosyaya dokunulmaz)."""
+    core.adb("shell", f"rm -f {core._q(ELLE_APK)}")
+
+
+def kurulum_ekrani_ac():
+    """Telefonda APK'nın kurulum ekranını açmayı dener (her ROM'da çalışmaz; çalışmazsa kullanıcı elle açar)."""
+    for komut in (f"am start -a android.intent.action.VIEW -t application/vnd.android.package-archive "
+                  f"-d file://{ELLE_APK} --grant-read-uri-permission",
+                  f"am start -a android.intent.action.INSTALL_PACKAGE -d file://{ELLE_APK}"):
+        r = core.adb("shell", komut)
+        if "Error" not in (r.stdout or "") + (r.stderr or ""):
+            return True
+    return False
+
+
+def elle_kurulum(bekle=900) -> bool:
+    """
+    APK'yı telefona kopyalar ve kullanıcının elle kurmasını bekler.
+
+    Telefon USB üzerinden kuruluma izin vermediğinde kullanılır (Xiaomi/Redmi/POCO'da 'USB ile yükle'
+    Mi hesabı istediği için çoğu zaman açılamaz). Kurulum görülünce APK telefondan silinir.
+    """
+    yol = apk_telefona_kopyala()
+    print("\n>>> TELEFONA BAKIN: Ambar Agent elle kurulacak.")
+    print(f"    1) Kurulum ekranı açılmazsa telefonda 'Dosyalar' > 'İndirilenler' > "
+          f"'{Path(yol).name}' dosyasına dokunun.")
+    print("    2) 'Yükle' / 'Yine de yükle' deyin (Play Protect uyarısı çıkabilir).")
+    print("    3) Kurulum bitince bu program kendiliğinden devam eder.")
+    kurulum_ekrani_ac()
+    son = time.time() + bekle
+    while time.time() < son:
+        if kurulu_mu():
+            print("    Ambar Agent kuruldu.")
+            apk_telefondan_sil()
+            return True
+        core.ilerleme(None, f"Telefonda kurulum bekleniyor ({int(son - time.time())} sn)")
+        time.sleep(2)
+    apk_telefondan_sil()
+    return False
+
+
 class Agent:
     def __init__(self):
         self.sok = None
@@ -66,10 +152,15 @@ class Agent:
         self.anahtar = secrets.token_hex(16)
 
     # -- kurulum
-    def kur(self):
+    def kur(self, elle=True, bekle=900):
+        """
+        Ajanı kurar. adb ile kurulum telefon tarafından engellenirse (elle=True) APK telefona kopyalanır
+        ve kullanıcıdan elle kurması istenir; kurulum görülünce APK telefondan silinir.
+        """
         apk = apk_yolu()
         if not apk:
             raise AgentHatasi("ambar_agent.apk bulunamadı (agent/derle.py ile derlenmeli).")
+        self.elle_kuruldu = False
         for deneme in range(2):
             r = core.adb("install", "-r", "-g", str(apk))
             cikti = (r.stdout or "") + (r.stderr or "")
@@ -79,7 +170,15 @@ class Agent:
             if kod == "INSTALL_FAILED_UPDATE_INCOMPATIBLE" and deneme == 0:
                 core.adb("uninstall", PAKET)
                 continue
-            raise AgentHatasi(KURULUM_HATALARI.get(kod, f"Ambar Agent kurulamadı:\n{cikti.strip()[-400:]}"))
+            mesaj = KURULUM_HATALARI.get(kod, f"Ambar Agent kurulamadı:\n{cikti.strip()[-400:]}")
+            if not elle:
+                raise AgentHatasi(mesaj)
+            print(f">>> USB üzerinden kurulamadı: {mesaj}")
+            print(">>> Elle kuruluma geçiliyor.")
+            if not elle_kurulum(bekle):
+                raise AgentHatasi(mesaj + "\n\nElle kurulum da tamamlanmadı (süre doldu).")
+            self.elle_kuruldu = True
+            break
         # -g bazı ROM'larda tüm izinleri vermeyebilir: tek tek de ver (olmayan izinler sessizce geçilir)
         for izin in IZINLER:
             core.adb("shell", f"pm grant {PAKET} android.permission.{izin}")
@@ -189,6 +288,7 @@ class Agent:
         if self.port:
             core.adb("forward", "--remove", f"tcp:{self.port}")
         core.adb("shell", f"am force-stop {PAKET}")
+        apk_telefondan_sil()                    # elle kurulumdan kalan APK varsa telefondan silinir
         r = core.adb("uninstall", PAKET)
         return "Success" in (r.stdout or "")
 
@@ -208,6 +308,178 @@ def _hata_mi(satirlar):
 def _b64(v):
     import base64
     return base64.b64decode(v[7:]) if isinstance(v, str) and v.startswith("base64:") else None
+
+
+def _dene(ag: Agent, uri: str):
+    """Tek bir içerik sağlayıcıyı dener: (satırlar, hata) döndürür."""
+    try:
+        satir = ag.json(f"sorgu {uri}")
+    except AgentHatasi:
+        raise
+    except Exception as e:                      # bozuk JSON vb.
+        return None, f"{type(e).__name__}: {e}"[:140]
+    if _hata_mi(satir):
+        return None, satir[0]["_hata"][:140]
+    return satir, None
+
+
+def _ms(v):
+    """Sağlayıcıdan gelen zamanı ms'ye çevirir (saniye olarak gelenler de olur)."""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n * 1000 if 0 < n < 10 ** 11 else n
+
+
+def tarayici_oku(ag: Agent, ham: Path, notlar: list):
+    """Tarayıcı yer imleri ve gezinme geçmişi (eski Browser sağlayıcısı; Chrome kendi verisini paylaşmaz)."""
+    kayit, ham_satir = [], []
+    for uri, uygulama in TARAYICI_URI:
+        satir, hata = _dene(ag, uri)
+        if satir is None:
+            continue
+        for r in satir:
+            ham_satir.append(dict(r, _uri=uri))
+            kayit.append({"uygulama": uygulama, "baslik": r.get("title"), "url": r.get("url"),
+                          "ziyaret": _ms(r.get("date")), "olusturma": _ms(r.get("created")),
+                          "ziyaret_sayisi": r.get("visits"),
+                          "tur": "Yer imi" if str(r.get("bookmark")) == "1" else "Geçmiş"})
+    for uri, uygulama in ARAMA_URI:
+        satir, _ = _dene(ag, uri)
+        for r in satir or []:
+            ham_satir.append(dict(r, _uri=uri))
+            kayit.append({"uygulama": uygulama, "baslik": r.get("search"), "url": None,
+                          "ziyaret": _ms(r.get("date")), "tur": "Arama"})
+    if ham_satir:
+        _jsonl(ham / "tarayici.jsonl", ham_satir)
+    elif not kayit:
+        notlar.append("tarayici: sağlayıcı yanıt vermedi (Android 6+ tarayıcı verisini paylaşmaz)")
+    return kayit
+
+
+def sozluk_oku(ag: Agent, ham: Path, notlar: list):
+    """Kullanıcı sözlüğü: klavyeye eklenen kelimeler."""
+    kayit, ham_satir = [], []
+    for uri, _ in SOZLUK_URI:
+        satir, hata = _dene(ag, uri)
+        if satir is None:
+            notlar.append(f"sozluk: {hata}")
+            continue
+        for r in satir:
+            ham_satir.append(dict(r, _uri=uri))
+            kayit.append({"kelime": r.get("word"), "kisayol": r.get("shortcut"),
+                          "sik_kullanim": r.get("frequency"), "dil": r.get("locale"),
+                          "uygulama": r.get("appid")})
+    if ham_satir:
+        _jsonl(ham / "sozluk.jsonl", ham_satir)
+    return kayit
+
+
+def medya_oku(ag: Agent, ham: Path, notlar: list):
+    """MediaStore üstverisi: fotoğraf/video/ses dosyalarının tarih, konum, süre ve çözünürlük bilgisi."""
+    kayit, ham_satir = [], []
+    for tur, uri in MEDYA_URI:
+        satir, hata = _dene(ag, uri)
+        if satir is None:
+            notlar.append(f"medya ({tur}): {hata}")
+            continue
+        for r in satir:
+            ham_satir.append(dict(r, _tur=tur))
+            kayit.append({"tur": tur, "ad": r.get("_display_name") or r.get("title"), "yol": r.get("_data"),
+                          "mime": r.get("mime_type"), "boyut": r.get("_size"),
+                          "eklenme": _ms(r.get("date_added")), "degistirme": _ms(r.get("date_modified")),
+                          "cekilme": _ms(r.get("datetaken")), "sure": r.get("duration"),
+                          "genislik": r.get("width"), "yukseklik": r.get("height"),
+                          "enlem": r.get("latitude"), "boylam": r.get("longitude"),
+                          "album": r.get("album") or r.get("bucket_display_name"), "sanatci": r.get("artist"),
+                          "silinmis": "Evet" if str(r.get("is_trashed")) == "1" else None,
+                          "sahip": r.get("owner_package_name")})
+    if ham_satir:
+        _jsonl(ham / "medya.jsonl", ham_satir)
+    return kayit
+
+
+def rcs_oku(ag: Agent, ham: Path, notlar: list):
+    """RCS mesajları (Samsung ve bazı ROM'lar). Google Mesajlar RCS'yi paylaşmaz: root gerekir."""
+    kayit, ham_satir = [], []
+    for uri, etiket in RCS_URI:
+        satir, hata = _dene(ag, uri)
+        if not satir:
+            continue
+        for r in satir:
+            ham_satir.append(dict(r, _uri=uri))
+            metin = r.get("body") or r.get("text") or r.get("message_body")
+            numara = r.get("address") or r.get("remote_uri") or r.get("sender") or r.get("recipients")
+            yon = r.get("msg_box") or r.get("type") or r.get("direction")
+            kayit.append({"kaynak": etiket, "numara": numara, "metin": metin,
+                          "tarih": _ms(r.get("date") or r.get("timestamp") or r.get("time")),
+                          "yon": {"1": "Gelen", "2": "Giden"}.get(str(yon), yon),
+                          "okundu": r.get("read"), "konusma": r.get("thread_id") or r.get("conversation_id"),
+                          "ek": r.get("content_uri") or r.get("file_path"), "uri": uri})
+    if ham_satir:
+        _jsonl(ham / "rcs.jsonl", ham_satir)
+    else:
+        notlar.append("rcs: sağlayıcı bulunamadı (Google Mesajlar RCS verisi root olmadan okunamaz)")
+    return kayit
+
+
+def wifi_oku(ag: Agent, ham: Path, notlar: list):
+    """Wi-Fi erişim noktaları: bağlı ağ, kayıtlı ağlar (Android 10 öncesi) ve çevrede görünen ağlar."""
+    satir = ag.json("wifi")
+    kayit = [r for r in satir if "_hata" not in r]
+    for r in satir:
+        if "_hata" in r:
+            notlar.append(f"wifi: {r['_hata'][:140]}")
+    if kayit:
+        _jsonl(ham / "wifi.jsonl", kayit)
+    KAYNAK = {"bagli": "Bağlı", "kayitli": "Kayıtlı", "cevrede": "Çevrede"}
+    for r in kayit:
+        r["kaynak"] = KAYNAK.get(r.get("kaynak"), r.get("kaynak"))
+    return kayit
+
+
+def ayarlar_oku(ag: Agent, ham: Path, notlar: list):
+    """Sistem ayarları (Settings.Global/Secure/System): cihaz adı, saat dilimi, geliştirici seçenekleri vb."""
+    hepsi = []
+    for bolum, uri in AYAR_URI:
+        satir, hata = _dene(ag, uri)
+        if satir is None:
+            notlar.append(f"ayarlar ({bolum}): {hata}")
+            continue
+        for r in satir:
+            hepsi.append({"bolum": bolum, "anahtar": r.get("name"), "deger": r.get("value")})
+    if hepsi:
+        _jsonl(ham / "ayarlar.jsonl", hepsi)
+    return hepsi
+
+
+def apk_cek(ag: Agent, oturum: Path, uygulamalar: list, hatalar: list):
+    """Yüklü uygulamaların APK dosyalarını ajan üzerinden çeker (Oxygen'deki 'Application files')."""
+    klasor = oturum / "apk"
+    alinan = 0
+    toplam = len([u for u in uygulamalar if u.get("apk")])
+    for i, u in enumerate(uygulamalar):
+        yol = u.get("apk")
+        if not yol:
+            continue
+        hedef = klasor / core.guvenli_ad(u["paket"]) / Path(yol).name
+        try:
+            if hedef.exists() and hedef.stat().st_size > 0:
+                alinan += 1
+                continue
+            n, hata = ag.dosya_indir(yol, hedef)
+        except AgentHatasi:
+            raise
+        except OSError as e:
+            n, hata = 0, str(e)[:120]
+        if hata:
+            hatalar.append(f"{yol}  ({hata})")
+        else:
+            alinan += 1
+        if i % 10 == 0:
+            core.ilerleme(None, f"Agent: APK {alinan}/{toplam}")
+    return alinan
 
 
 def izin_bekle(ag: Agent, bekleme=300) -> bool:
@@ -412,15 +684,47 @@ def agent_cek(hedef: Path, dosyalar: bool = False):
                 (oturum / "agent" / f"{ad}.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
                 print(f"    {ad:<14} {len(s)}")
         core.hesaplari_al(k)
+
+        # --- Oxygen Android Agent ile aynı kapsam: tarayıcı, sözlük, medya üstverisi, RCS, Wi-Fi, ayarlar
+        for ad, fn, dosya, yuzde in (("tarayici", tarayici_oku, "tarayici.json", 84),
+                                     ("sozluk", sozluk_oku, "sozluk.json", 86),
+                                     ("medya", medya_oku, "medya.json", 88),
+                                     ("rcs", rcs_oku, "rcs.json", 90),
+                                     ("wifi", wifi_oku, "wifi.json", 92),
+                                     ("ayarlar", ayarlar_oku, None, 93)):
+            core.ilerleme(yuzde, f"Agent: {ad}")
+            try:
+                kayit = fn(ag, ham, notlar)
+            except AgentHatasi:
+                raise
+            except Exception as e:
+                notlar.append(f"{ad}: {type(e).__name__}: {e}")
+                print(f"    {ad:<14} OKUNAMADI ({e})")
+                continue
+            if dosya and kayit:
+                (k / dosya).write_text(json.dumps(kayit, ensure_ascii=False, indent=1), encoding="utf-8")
+            sayilar[ad] = len(kayit)
+            print(f"    {ad:<14} {len(kayit)} kayıt")
+
         if dosyalar:
             sayilar["dosyalar"] = dosyalari_cek(ag, oturum)
+            hatalar = []
+            core.ilerleme(None, "Agent: APK dosyaları")
+            sayilar["apk"] = apk_cek(ag, oturum, uyg, hatalar)
+            print(f"    {'apk':<14} {sayilar['apk']} dosya")
+            if hatalar:
+                with open(oturum / "cekilemeyenler.txt", "a", encoding="utf-8") as f:
+                    f.write("\n".join(hatalar) + "\n")
     finally:
         core.ilerleme(95, "Ambar Agent kaldırılıyor")
         kaldirildi = ag.bitir()
         print(f">>> Ambar Agent {'telefondan kaldırıldı' if kaldirildi else 'KALDIRILAMADI - telefondan elle kaldırın'}.")
     if notlar:
         (oturum / "agent" / "okunamayanlar.txt").write_text("\n".join(notlar) + "\n", encoding="utf-8")
-    core.manifest_yaz(oturum, "agent", {"kayit_sayilari": sayilar, "agent_kaldirildi": kaldirildi}, baslangic=bas)
+    core.manifest_yaz(oturum, "agent", {"kayit_sayilari": sayilar, "agent_kaldirildi": kaldirildi,
+                                        "elle_kurulum": bool(getattr(ag, "elle_kuruldu", False)),
+                                        "telefona_yazilan": ELLE_APK if getattr(ag, "elle_kuruldu", False) else None},
+                      baslangic=bas)
     core.manifest_bitir(oturum)
     core.sha_listesi(oturum)
     print(f"\nTAMAM: {oturum}")

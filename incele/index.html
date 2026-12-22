@@ -370,6 +370,10 @@ const IK = {
   rapor:'<path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h6"/><path d="M14 3l5 5h-5z"/><path d="M8 9h4M8 13h7M8 17h3"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M17.5 16v1.6l1 .8"/>',
   not:'<path d="M5 3h10l4 4v14H5z"/><path d="M14 3v5h5M9 12h6M9 16h4"/>',
   ara:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/>',
+  kure:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>',
+  sozluk:'<path d="M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4z"/><path d="M20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z"/>',
+  medya:'<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/><path d="M7 21h10"/>',
+  wifi:'<path d="M2.5 9a16 16 0 0119 0M5.5 12.5a11 11 0 0113 0M8.5 16a6 6 0 017 0"/><circle cx="12" cy="19.5" r="1"/>',
   istatistik:'<rect x="3" y="4" width="18" height="12" rx="1"/><path d="M7 13l3-3 3 2 4-4M8 20h8M12 16v4"/>',
   zaman:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   etiket:'<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
@@ -548,6 +552,10 @@ async function cihazSayfasi(ana, s) {
     ["takvim", "Takvim", "zaman", n.takvim],
     ["mesajlar", "Mesajlar", "mesaj", n.mesajlar],
     ["notlar", "Notlar", "not", n.notlar],
+    ...(n.tarayici ? [["tarayici", "Tarayıcı", "kure", n.tarayici]] : []),
+    ...(n.medya ? [["medya", "Medya bilgisi", "medya", n.medya]] : []),
+    ...(n.wifi ? [["wifi", "Wi-Fi ağları", "wifi", n.wifi]] : []),
+    ...(n.sozluk ? [["sozluk", "Sözlük", "sozluk", n.sozluk]] : []),
     ["sim_kartlari", "SIM kartlar", "sim", n.sim_kartlari],
     ["sim_rehberi", "SIM rehberi", "kisi", n.sim_rehberi],
     ...(n.sim_dosyalari ? [["sim_dosyalari", "SIM dosya sistemi", "cip", n.sim_dosyalari]] : []),
@@ -704,7 +712,8 @@ function panelCiz(s, o) {
 const BOLUM_AD = {uygulamalar: ["Uygulamalar", "uygulama"], cagrilar: ["Çağrılar", "cagri"], dosyalar: ["Dosyalar", "dosya"],
   hesaplar: ["Hesaplar ve Şifreler", "anahtar"], kisiler: ["Kişiler", "kisi"], mesajlar: ["Mesajlar", "mesaj"], notlar: ["Notlar", "not"],
   sim_kartlari: ["SIM kartlar", "sim"], sim_rehberi: ["SIM rehberi", "kisi"], sim_dosyalari: ["SIM dosya sistemi", "cip"],
-  rehber: ["Rehber", "kisi"], takvim: ["Takvim", "zaman"]};
+  rehber: ["Rehber", "kisi"], takvim: ["Takvim", "zaman"], tarayici: ["Tarayıcı", "kure"],
+  sozluk: ["Sözlük", "sozluk"], medya: ["Medya bilgisi", "medya"], wifi: ["Wi-Fi ağları", "wifi"]};
 function bolumAc(cid, ad, filtre = {}, baslikEk = "") {
   const g = D.cihazlar.find(x => x.id === cid);
   if (ad === "rapor") return raporAc(cid);
@@ -745,7 +754,8 @@ const SIH_SAYFA = [["genel", "Genel", "ayar"], ["dosyalar", "Dosyalar", "dosya"]
   ["bilgi", "Rapor bilgileri", "rapor"], ["gorunus", "Görünüş", "foto"], ["ustalt", "Üstbilgi ve altbilgi", "not"]];
 const BOLUM_IKON = {cihaz: "tel", cagrilar: "cagri", mesajlar: "mesaj", kisiler: "kisi", dosyalar: "dosya", uygulamalar: "uygulama",
   hesaplar: "anahtar", notlar: "not", etiketler: "etiket", zaman: "zaman", istatistik: "istatistik",
-  sim_kartlari: "sim", sim_rehberi: "kisi", sim_dosyalari: "cip", rehber: "kisi", takvim: "zaman"};
+  sim_kartlari: "sim", sim_rehberi: "kisi", sim_dosyalari: "cip", rehber: "kisi", takvim: "zaman",
+  tarayici: "kure", sozluk: "sozluk", medya: "medya", wifi: "wifi"};
 const BICIM_NOT = {
   portable: "Tüm veriler ve dosyalar tek bir <b>.ambx</b> dosyasına yazılır; yanına <b>.sha256</b> / <b>.md5</b> özet dosyaları ve <b>AmbarIncele.exe</b> konur. Rapor başka bir bilgisayarda kurulum gerektirmeden açılır.",
   html: "Tarayıcıda açılan tablo görünümlü rapor. Dosyalar dışa aktarılırsa rapordan bağlantıyla açılır.",

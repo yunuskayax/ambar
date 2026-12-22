@@ -198,6 +198,15 @@ CREATE TABLE IF NOT EXISTS takvim(id INTEGER PRIMARY KEY, cikarma TEXT, baslik T
     silinmis INTEGER);
 CREATE TABLE IF NOT EXISTS sim_dosyalari(id INTEGER PRIMARY KEY, cikarma TEXT, iccid TEXT, yol TEXT, ad TEXT,
     aciklama TEXT, boyut INTEGER, deger TEXT, ham TEXT);
+CREATE TABLE IF NOT EXISTS tarayici(id INTEGER PRIMARY KEY, cikarma TEXT, tur TEXT, baslik TEXT, url TEXT,
+    ziyaret INTEGER, olusturma INTEGER, ziyaret_sayisi INTEGER, uygulama TEXT);
+CREATE TABLE IF NOT EXISTS sozluk(id INTEGER PRIMARY KEY, cikarma TEXT, kelime TEXT, kisayol TEXT,
+    sik_kullanim INTEGER, dil TEXT, uygulama TEXT);
+CREATE TABLE IF NOT EXISTS medya(id INTEGER PRIMARY KEY, cikarma TEXT, tur TEXT, ad TEXT, yol TEXT, mime TEXT,
+    boyut INTEGER, eklenme INTEGER, degistirme INTEGER, cekilme INTEGER, sure INTEGER, cozunurluk TEXT,
+    konum TEXT, album TEXT, sanatci TEXT, silinmis TEXT, sahip TEXT);
+CREATE TABLE IF NOT EXISTS wifi(id INTEGER PRIMARY KEY, cikarma TEXT, kaynak TEXT, ad TEXT, bssid TEXT,
+    guvenlik TEXT, sinyal INTEGER, frekans INTEGER, gizli TEXT, ek TEXT);
 """
 
 
@@ -454,6 +463,45 @@ def _agent_yaz(db, cid, k: Path):
                     ", ".join(r.get("hatirlatmalar") or []), r.get("tekrar"), int(bool(r.get("silinmis")))))
 
 
+def _agent_ek_yaz(db, cid, k: Path):
+    """Android Agent'ın ek kayıtları: tarayıcı, sözlük, medya üstverisi, Wi-Fi, RCS mesajları."""
+    for r in _json(k / "tarayici.json", []) or []:
+        db.execute("INSERT INTO tarayici(cikarma,tur,baslik,url,ziyaret,olusturma,ziyaret_sayisi,uygulama)"
+                   " VALUES(?,?,?,?,?,?,?,?)",
+                   (cid, r.get("tur"), r.get("baslik"), r.get("url"), _ms(r.get("ziyaret")),
+                    _ms(r.get("olusturma")), _ms(r.get("ziyaret_sayisi")), r.get("uygulama")))
+    for r in _json(k / "sozluk.json", []) or []:
+        db.execute("INSERT INTO sozluk(cikarma,kelime,kisayol,sik_kullanim,dil,uygulama) VALUES(?,?,?,?,?,?)",
+                   (cid, r.get("kelime"), r.get("kisayol"), _ms(r.get("sik_kullanim")), r.get("dil"),
+                    r.get("uygulama")))
+    for r in _json(k / "medya.json", []) or []:
+        boy = [r.get("genislik"), r.get("yukseklik")]
+        konum = [r.get("enlem"), r.get("boylam")]
+        db.execute("INSERT INTO medya(cikarma,tur,ad,yol,mime,boyut,eklenme,degistirme,cekilme,sure,cozunurluk,"
+                   "konum,album,sanatci,silinmis,sahip) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (cid, MEDYA_TUR.get(r.get("tur"), r.get("tur")), r.get("ad"), r.get("yol"), r.get("mime"),
+                    _ms(r.get("boyut")), _ms(r.get("eklenme")), _ms(r.get("degistirme")), _ms(r.get("cekilme")),
+                    _ms(r.get("sure")), "x".join(str(x) for x in boy if x) or None,
+                    ", ".join(str(x) for x in konum if x) or None, r.get("album"), r.get("sanatci"),
+                    r.get("silinmis"), r.get("sahip")))
+    for r in _json(k / "wifi.json", []) or []:
+        ek = {a: r[a] for a in ("hiz", "ip", "ag_no", "gorulme", "durum") if r.get(a) not in (None, "")}
+        db.execute("INSERT INTO wifi(cikarma,kaynak,ad,bssid,guvenlik,sinyal,frekans,gizli,ek)"
+                   " VALUES(?,?,?,?,?,?,?,?,?)",
+                   (cid, r.get("kaynak"), r.get("ad"), r.get("bssid"), r.get("guvenlik"), _ms(r.get("sinyal")),
+                    _ms(r.get("frekans")), "Evet" if r.get("gizli") in (True, "true", 1, "1") else None,
+                    ", ".join(f"{a}={b}" for a, b in ek.items()) or None))
+    for r in _json(k / "rcs.json", []) or []:
+        db.execute("INSERT OR IGNORE INTO mesajlar(cikarma,kaynak,konusma,tarih,yon,okundu,numara,metin,anahtar)"
+                   " VALUES(?,?,?,?,?,?,?,?,?)",
+                   (cid, "RCS", r.get("konusma"), _ms(r.get("tarih")), r.get("yon"),
+                    "Evet" if str(r.get("okundu")) == "1" else None, r.get("numara"), r.get("metin"),
+                    numara_anahtari(r.get("numara"))))
+
+
+MEDYA_TUR = {"goruntu": "Görüntü", "video": "Video", "ses": "Ses", "indirilen": "İndirilen"}
+
+
 def _sim_etiketle(db):
     """Çağrı / mesaj / SIM rehberindeki abonelik numarasını 'Operatör (#1)' biçimine çevirir."""
     for sid, op, ad, icc in db.execute("SELECT sub_id, operator, gorunen_ad, iccid FROM sim_kartlari "
@@ -522,6 +570,8 @@ def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
         _sim_yaz(db, cid, kok)
         # --- rehber ve takvim (Android Agent)
         _agent_yaz(db, cid, k)
+        # --- tarayıcı, sözlük, medya üstverisi, Wi-Fi, RCS (Android Agent)
+        _agent_ek_yaz(db, cid, k)
         # --- hesaplar (dumpsys account) ve maske çözümü için aday adresler
         for alt in ("kayitlar", "cihaz_bilgisi"):
             hp = kok / alt / "hesaplar.txt"
@@ -897,6 +947,26 @@ BOLUMLER = {
                       [("yol", "Yol", "metin"), ("ad", "Dosya", "metin"), ("aciklama", "Açıklama", "metin"),
                        ("boyut", "Boyut", "sayi"), ("deger", "Çözümlenen değer", "uzun"), ("ham", "Ham (hex)", "uzun")],
                       ["yol", "ad", "aciklama", "deger"], "yol"),
+    "tarayici": ("SELECT id, ziyaret, tur, baslik, url, ziyaret_sayisi, uygulama FROM tarayici",
+                 [("ziyaret", "Tarih", "tarih"), ("tur", "Tür", "rozet"), ("baslik", "Başlık", "metin"),
+                  ("url", "Adres", "uzun"), ("ziyaret_sayisi", "Ziyaret", "sayi"),
+                  ("uygulama", "Uygulama", "metin")], ["baslik", "url", "tur"], "ziyaret DESC"),
+    "sozluk": ("SELECT id, kelime, kisayol, sik_kullanim, dil, uygulama FROM sozluk",
+               [("kelime", "Kelime", "metin"), ("kisayol", "Kısayol", "metin"),
+                ("sik_kullanim", "Sıklık", "sayi"), ("dil", "Dil", "metin"), ("uygulama", "Uygulama", "metin")],
+               ["kelime", "kisayol"], "sik_kullanim DESC, kelime"),
+    "medya": ("SELECT id, cekilme, tur, ad, yol, boyut, sure, cozunurluk, konum, album, sanatci, mime, "
+              "degistirme, eklenme, silinmis, sahip FROM medya",
+              [("cekilme", "Çekilme", "tarih"), ("tur", "Tür", "rozet"), ("ad", "Ad", "dosya"),
+               ("boyut", "Boyut", "boyut"), ("sure", "Süre", "sure"), ("cozunurluk", "Çözünürlük", "metin"),
+               ("konum", "Konum (enlem, boylam)", "metin"), ("album", "Albüm", "metin"),
+               ("sanatci", "Sanatçı", "metin"), ("silinmis", "Çöpte", "metin"), ("yol", "Yol", "yol")],
+              ["ad", "yol", "album", "sanatci", "mime"], "cekilme DESC, eklenme DESC"),
+    "wifi": ("SELECT id, kaynak, ad, bssid, guvenlik, sinyal, frekans, gizli, ek FROM wifi",
+             [("kaynak", "Durum", "rozet"), ("ad", "Ağ adı (SSID)", "metin"), ("bssid", "BSSID", "metin"),
+              ("guvenlik", "Güvenlik", "metin"), ("sinyal", "Sinyal (dBm)", "sayi"),
+              ("frekans", "Frekans (MHz)", "sayi"), ("gizli", "Gizli", "metin"), ("ek", "Ek bilgi", "metin")],
+             ["ad", "bssid", "guvenlik"], "kaynak, ad"),
     "notlar": ("SELECT id, degistirme, olusturma, metin FROM notlar",
                [("degistirme", "Son değişiklik", "tarih"), ("olusturma", "Oluşturma", "tarih"),
                 ("metin", "Not", "uzun")], ["metin"], "degistirme DESC"),
@@ -1039,6 +1109,10 @@ def ozet(st: Durum, cid: str):
             "sim_kartlari": say("SELECT COUNT(*) FROM sim_kartlari"),
             "sim_rehberi": say("SELECT COUNT(*) FROM sim_rehberi"),
             "sim_dosyalari": say("SELECT COUNT(*) FROM sim_dosyalari"),
+            "tarayici": say("SELECT COUNT(*) FROM tarayici"),
+            "sozluk": say("SELECT COUNT(*) FROM sozluk"),
+            "medya": say("SELECT COUNT(*) FROM medya"),
+            "wifi": say("SELECT COUNT(*) FROM wifi"),
             "fotograflar": say("SELECT COUNT(*) FROM dosyalar WHERE kategori IN ('Görüntü','Video')"),
             "zaman": say("SELECT (SELECT COUNT(*) FROM cagrilar)+(SELECT COUNT(*) FROM mesajlar)"
                          "+(SELECT COUNT(*) FROM notlar)+(SELECT COUNT(*) FROM dosyalar WHERE kategori IN ('Görüntü','Video'))"),

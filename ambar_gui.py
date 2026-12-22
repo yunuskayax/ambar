@@ -111,7 +111,7 @@ class Uygulama(tk.Tk):
                          "E8BD", "#22a559", None),
             "kayitlar": ("Çağrı ve Mesajlar", "Çağrı kaydı, SMS ve MMS'i hızlıca alır",
                          "E717", "#0ea5e9", None),
-            "agent": ("Android Agent", "Rehber, takvim, MMS ekleri, uygulamalar ve onayla tüm dosyalar",
+            "agent": ("Android Agent", "Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve onayla tüm dosyalar",
                       "E9F5", "#0d2340", None),
             "uicc": ("SIM Kart İmajı (UICC)", "Kart okuyucudaki SIM'in dosya sistemini çıkarır",
                      "E875", "#ea580c", None),
@@ -650,11 +650,21 @@ class Uygulama(tk.Tk):
                           "görünmüyorsa Ayarlar > Telefon hakkında > Yapım numarasına 7 kez dokunarak geliştirici modunu açın.",
                           "Ambar Agent kurulum sırasında gereken izinleri alır; telefonda tek tek onay gerekmez. Bazı "
                           "markalarda kurulum onayı veya Play Protect uyarısı çıkar: 'Yükle' / 'Yine de yükle'ye basın.",
-                          "Xiaomi / Redmi / POCO: Geliştirici seçenekleri > 'USB ile yükle' açık olmalıdır.",
+                          "Xiaomi / Redmi / POCO: Geliştirici seçenekleri > 'USB ile yükle' açık olmalıdır. "
+                          "Bu seçenek açılamıyorsa (Mi hesabı istiyorsa) program APK'yı telefonun İndirilenler "
+                          "klasörüne kopyalar; telefonda 'Dosyalar > İndirilenler > AmbarAgent.apk' dosyasına "
+                          "dokunup 'Yükle' deyin, çıkarma kendiliğinden sürer. APK kurulumdan sonra telefondan "
+                          "silinir ve bu durum yedeğin ambar_bilgi.json dosyasına yazılır.",
                           "Çıkarma süresince telefonun kilidi açık kalmalıdır; otomatik kilidi geçici olarak kapatın.",
                           "Cihazı uçak moduna almanız önerilir (veri çıkarma USB üzerinden yapılır, internet gerekmez).",
                           "Okunanlar: rehber (kişi fotoğraflarıyla), takvim, çağrı kaydı, SMS, MMS ve ekleri, tüm "
                           "uygulamaların gerçek adları ve simgeleri, hesaplar, eşleşmiş Bluetooth cihazları.",
+                          "Ayrıca: tarayıcı yer imleri ve gezinme geçmişi, kullanıcı sözlüğü, medya dosyası "
+                          "üstverisi (çekilme tarihi, konum, süre, çözünürlük; çöp kutusundakiler dahil), "
+                          "RCS mesajları, Wi-Fi erişim noktaları ve sistem ayarları.",
+                          "Bazı veriler cihaza göre alınamaz: Android 6 ve sonrasında tarayıcı verisi "
+                          "paylaşılmaz, Google Mesajlar RCS'yi yalnızca kendi veritabanında tutar, Android 10 ve "
+                          "sonrasında kayıtlı Wi-Fi ağları listelenmez. Alınamayanlar okunamayanlar.txt'ye yazılır.",
                           "'Tüm dosyaları da çıkart' seçilirse telefonda 'Tüm dosyalara erişim' izin ekranı açılır. "
                           "Listeden Ambar Agent'ı seçip izni açın; dahili bellekteki ve takılı SD karttaki tüm "
                           "dosyalar USB üzerinden alınır. İzin verilmezse çıkarma yalnızca kayıtlarla sürer.",
@@ -668,8 +678,10 @@ class Uygulama(tk.Tk):
                 telefon=True, eylemler=[
                     ("Kullanıcı verilerini USB üzerinden çıkarın", "Kullanıcı verilerinin cihazdan çıkarılması", "E9F5",
                      lambda h: __import__("ambar_agent").agent_cek(h)),
-                    ("Tüm dosyaları da çıkart", "Kullanıcı verileri + telefondaki tüm dosyalar (telefonda onay gerekir)",
+                    ("Tüm dosyaları da çıkart", "Kullanıcı verileri + tüm dosyalar ve APK'lar (telefonda onay gerekir)",
                      "E8B7", lambda h: __import__("ambar_agent").agent_cek(h, dosyalar=True)),
+                    ("Agent APK'sını telefona kopyala", "USB'den kurulum engelliyse: APK'yı İndirilenler'e kopyalar",
+                     "E896", lambda h: self._agent_apk_kopyala()),
                     ("Ambar Agent'ı telefondan kaldırın", "Önceki bir işlemden kalan ajan uygulamasını siler", "E74D",
                      lambda h: print("Ambar Agent " + ("kaldırıldı." if "Success" in (core.adb("uninstall", "com.ambar.agent").stdout or "")
                                                        else "telefonda kurulu değil."))) ])
@@ -912,6 +924,17 @@ class Uygulama(tk.Tk):
             return
         self.hedef.set(str(Path(yol)))
         self.calistir(ad, is_)
+
+    def _agent_apk_kopyala(self, hedef=None):
+        """Ajan APK'sını telefonun İndirilenler klasörüne kopyalar (elle kurulum için)."""
+        ag = __import__("ambar_agent")
+        yol = ag.apk_telefona_kopyala()
+        print(f">>> APK telefona kopyalandı: {yol}")
+        print("    Telefonda 'Dosyalar' > 'İndirilenler' > 'AmbarAgent.apk' dosyasına dokunup 'Yükle' deyin.")
+        print("    Kurulumdan sonra 'Kullanıcı verilerini USB üzerinden çıkarın' kartıyla devam edebilirsiniz.")
+        ag.kurulum_ekrani_ac()
+        if ag.kurulu_mu():
+            print("    Ambar Agent zaten kurulu.")
 
     def _uicc_is(self, h):
         import ambar_sim
