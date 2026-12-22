@@ -35,7 +35,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.3.1"
+SURUM = "2.4.0"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -496,6 +496,37 @@ def content_ham(uri: str):
     return cikti, satirlar
 
 
+def sim_kimlikleri() -> list[dict]:
+    """
+    Takılı SIM'lerin ICCID ve IMSI değerlerini adb kabuğundan okur.
+
+    `dumpsys isub` çıktısı Android 14 ve sonrasında bu alanları maskeler (89900[****]); aynı değerler
+    IPhoneSubInfo servisinden okunduğunda maskesiz gelir, çünkü adb kabuğu READ_PRIVILEGED_PHONE_STATE
+    iznine sahiptir. İşlem numaraları Android sürümüne göre değiştiği için küçük bir aralık denenir ve
+    yalnızca biçimi tutan değerler (ICCID: 89 ile başlayan 18-20 hane, IMSI: 14-16 hane) kabul edilir.
+    """
+    import re
+    sonuc = {}
+    for yuva in (0, 1):
+        kayit = {}
+        for kod in range(1, 22):
+            for arg in (f"i32 {yuva} s16 com.android.shell s16 null", f"i32 {yuva} s16 com.android.shell"):
+                v = _parcel_metin(adb("shell", f"service call iphonesubinfo {kod} {arg}").stdout) or ""
+                for n in re.findall(r"(?<!\d)\d{14,20}(?!\d)", v):
+                    if n.startswith("89") and 18 <= len(n) <= 20:
+                        kayit.setdefault("iccid", n)
+                    elif 14 <= len(n) <= 16 and not _luhn(n):     # IMSI (IMEI Luhn geçer, IMSI geçmez)
+                        kayit.setdefault("imsi", n)
+                if kayit.get("iccid") and kayit.get("imsi"):
+                    break
+            if kayit.get("iccid") and kayit.get("imsi"):
+                break
+        if kayit:
+            kayit["yuva"] = yuva
+            sonuc[yuva] = kayit
+    return list(sonuc.values())
+
+
 def sim_al(hedef: Path) -> dict:
     """SIM abonelik geçmişi, SIM durumu, SIM rehberi (ADN/FDN/SDN) ve SIM'deki SMS'ler -> hedef/sim_*.txt + sim.json."""
     import json, re
@@ -508,6 +539,19 @@ def sim_al(hedef: Path) -> dict:
         encoding="utf-8")
     isub = (hedef / "sim_abonelikler.txt").read_text(encoding="utf-8")
     idler = sorted(set(re.findall(r"(?:SubscriptionInfoInternal: |\{)id=(\d+)", isub)), key=int)
+
+    # Maskesiz ICCID/IMSI: dumpsys bu alanları maskeler, IPhoneSubInfo servisi maskelemez (bkz. sim_kimlikleri)
+    yuva_sub = {m.group(2): m.group(1) for m in
+                re.finditer(r"(?:SubscriptionInfoInternal: |\{)id=(\d+)[^\n]*?simSlotIndex=(\d+)", isub)}
+    acik = []
+    for kayit in sim_kimlikleri():
+        sub = yuva_sub.get(str(kayit["yuva"]))
+        if sub:
+            acik.append({"id": int(sub), "iccId": kayit.get("iccid"), "imsi": kayit.get("imsi"),
+                         "simSlotIndex": kayit["yuva"], "kaynak": "adb"})
+    if acik:
+        (hedef / "sim_adb.json").write_text(json.dumps(acik, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"    {'sim kimlikleri':<12} {len(acik)} abonelik (maskesiz ICCID/IMSI)")
 
     ham, rehber, sms, sorgular = [], [], [], {}
 

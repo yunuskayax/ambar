@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.3.1-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.4.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -149,8 +149,10 @@ Android Agent yöntemindeki **Tüm dosyaları da çıkart** kartı (veya `python
 verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 
 1. Ajan kurulur ve kayıtlar (rehber, takvim, çağrı, SMS/MMS, uygulamalar) her zamanki gibi çıkarılır.
-2. **Telefonda "Tüm dosyalara erişim" ekranı açılır.** Listeden **Ambar Agent**'ı seçip izni açın; program onayı
-   bekler ve izin verilir verilmez kendiliğinden devam eder (varsayılan bekleme 5 dakika).
+2. **"Tüm dosyalara erişim" izni alınır.** Önce adb üzerinden verilir (`appops set ... MANAGE_EXTERNAL_STORAGE
+   allow`); adb kabuğu `UPDATE_APP_OPS_STATS` iznine sahip olduğu için bu çoğu cihazda telefonda onay gerektirmez.
+   Çalışmazsa telefonda izin ekranı açılır: listeden **Ambar Agent**'ı seçip izni açın, program onayı bekler
+   (varsayılan 5 dakika). Hangi yolun kullanıldığı yedeğin `ambar_bilgi.json` dosyasına yazılır.
 3. Depolama kökleri (dahili bellek ve varsa takılı SD kart) listelenir, her dosya USB üzerinden tek tek çekilir.
 
 <p align="center">
@@ -327,7 +329,7 @@ WhatsApp'ta birden fazla hesap varsa ek hesabın verileri `WhatsApp/accounts/<id
 - **Not yedekleri** MIUI / HyperOS yerel yedekleme biçimine göre çözülür. Başka marka not uygulamaları desteklenmez. Yedek `MIUI BACKUP` sarmalı içindeki `ANDROID BACKUP` akışıdır; Notlar uygulaması boş yedeklenmişse program "yedekte not metni yok" diyerek kaç kayıt gördüğünü bildirir.
 - **MiBackup yedekleri** telefonda parola konarak alındıysa şifrelidir; dosya alınır ama içeriği çözülemez.
 - Şifreli `.ab` ve MIUI yedekleri çözülmez; yedeği alırken şifre koymayın.
-- **SIM bilgisi (telefondan):** Android 14 ve sonrası `dumpsys` çıktısında ICCID, IMSI ve numarayı maskeler. **Android Agent** bu alanları uygulama izniyle okur: **numara, operatör, ülke ve görünen ad maskesiz** gelir, Android 9 ve öncesinde ICCID ile IMSI de alınır. Android 10 ve sonrasında ICCID/IMSI/IMEI yalnızca ayrıcalıklı uygulamalara açık olduğu için bunlar maskeli kalır; tam değerler için kartı kart okuyucuyla (UICC) okuyun. SIM kart imajında rehber, SMS ve konum dosyaları için kartın PIN'i gerekir (PIN kapalıysa gerekmez). eSIM okunamaz.
+- **SIM bilgisi (telefondan):** Android 14 ve sonrası `dumpsys` çıktısında ICCID, IMSI ve numarayı maskeler. Ambar bu alanları ayrıca **IPhoneSubInfo** servisinden okur (adb kabuğu `READ_PRIVILEGED_PHONE_STATE` iznine sahiptir): takılı SIM'in ICCID ve IMSI değerleri maskesiz alınır ve `kayitlar/sim_adb.json`'a yazılır. **Android Agent** bu alanları uygulama izniyle okur: **numara, operatör, ülke ve görünen ad maskesiz** gelir, Android 9 ve öncesinde ICCID ile IMSI de alınır. Android 10 ve sonrasında ICCID/IMSI/IMEI yalnızca ayrıcalıklı uygulamalara açık olduğu için bunlar maskeli kalır; tam değerler için kartı kart okuyucuyla (UICC) okuyun. SIM kart imajında rehber, SMS ve konum dosyaları için kartın PIN'i gerekir (PIN kapalıysa gerekmez). eSIM okunamaz.
 
 ## Exe derleme
 

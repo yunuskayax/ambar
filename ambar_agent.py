@@ -86,6 +86,12 @@ KURULUM_HATALARI = {
 ELLE_APK = "/sdcard/Download/AmbarAgent.apk"        # elle kurulum için telefona kopyalanan dosya
 
 
+def _izin_bayragi_reddedildi(cikti: str) -> bool:
+    """`adb install -g` bazı ROM'larda (Android 15 / HyperOS) kabuğa kapalıdır."""
+    b = cikti.upper()
+    return "GRANT_ALL_REQUESTED_PERMISSIONS" in b or "GRANT_RUNTIME_PERMISSIONS" in b        # elle kurulum için telefona kopyalanan dosya
+
+
 def kurulu_mu() -> bool:
     """Ambar Agent telefonda kurulu mu?"""
     return PAKET in (core.adb("shell", f"pm list packages {PAKET}").stdout or "")
@@ -152,36 +158,48 @@ class Agent:
         self.anahtar = secrets.token_hex(16)
 
     # -- kurulum
+    def izinleri_ver(self):
+        """İzinleri tek tek verir (kurulumda -g ile verilmemişse de çalışır; olmayanlar sessizce geçilir)."""
+        for izin in IZINLER:
+            core.adb("shell", f"pm grant {PAKET} android.permission.{izin}")
+
     def kur(self, elle=True, bekle=900):
         """
-        Ajanı kurar. adb ile kurulum telefon tarafından engellenirse (elle=True) APK telefona kopyalanır
-        ve kullanıcıdan elle kurması istenir; kurulum görülünce APK telefondan silinir.
+        Ajanı kurar.
+
+        Önce `adb install -r -g` denenir (izinler kurulumda verilir). Bazı ROM'lar (Android 15 / HyperOS)
+        kabuğa bu bayrağı kullandırmaz; o zaman `-g` olmadan kurulur ve izinler sonradan tek tek verilir.
+        Telefon USB üzerinden kuruluma hiç izin vermiyorsa (elle=True) APK telefona kopyalanır, kullanıcı
+        elle kurar; kurulum görülünce APK telefondan silinir.
         """
         apk = apk_yolu()
         if not apk:
             raise AgentHatasi("ambar_agent.apk bulunamadı (agent/derle.py ile derlenmeli).")
         self.elle_kuruldu = False
-        for deneme in range(2):
-            r = core.adb("install", "-r", "-g", str(apk))
-            cikti = (r.stdout or "") + (r.stderr or "")
-            if "Success" in cikti:
-                break
-            kod = next((k for k in KURULUM_HATALARI if k in cikti), None)
-            if kod == "INSTALL_FAILED_UPDATE_INCOMPATIBLE" and deneme == 0:
-                core.adb("uninstall", PAKET)
-                continue
-            mesaj = KURULUM_HATALARI.get(kod, f"Ambar Agent kurulamadı:\n{cikti.strip()[-400:]}")
-            if not elle:
-                raise AgentHatasi(mesaj)
-            print(f">>> USB üzerinden kurulamadı: {mesaj}")
-            print(">>> Elle kuruluma geçiliyor.")
-            if not elle_kurulum(bekle):
-                raise AgentHatasi(mesaj + "\n\nElle kurulum da tamamlanmadı (süre doldu).")
-            self.elle_kuruldu = True
-            break
-        # -g bazı ROM'larda tüm izinleri vermeyebilir: tek tek de ver (olmayan izinler sessizce geçilir)
-        for izin in IZINLER:
-            core.adb("shell", f"pm grant {PAKET} android.permission.{izin}")
+        mesaj = "Ambar Agent kurulamadı."
+        for bayraklar in (["-r", "-g"], ["-r"]):
+            for deneme in range(2):
+                r = core.adb("install", *bayraklar, str(apk))
+                cikti = (r.stdout or "") + (r.stderr or "")
+                if "Success" in cikti:
+                    self.izinleri_ver()
+                    return
+                kod = next((k for k in KURULUM_HATALARI if k in cikti), None)
+                if kod == "INSTALL_FAILED_UPDATE_INCOMPATIBLE" and deneme == 0:
+                    core.adb("uninstall", PAKET)
+                    continue
+                mesaj = KURULUM_HATALARI.get(kod, f"Ambar Agent kurulamadı:\n{cikti.strip()[-400:]}")
+                if "-g" in bayraklar and _izin_bayragi_reddedildi(cikti):
+                    print("    Telefon kurulumda izin vermeye izin vermiyor; izinler kurulumdan sonra verilecek.")
+                break                       # bu bayraklarla olmadı, varsa sonraki denensin
+        if not elle:
+            raise AgentHatasi(mesaj)
+        print(f">>> USB üzerinden kurulamadı: {mesaj}")
+        print(">>> Elle kuruluma geçiliyor.")
+        if not elle_kurulum(bekle):
+            raise AgentHatasi(mesaj + "\n\nElle kurulum da tamamlanmadı (süre doldu).")
+        self.elle_kuruldu = True
+        self.izinleri_ver()
 
     def baslat(self):
         core.adb("shell", "input keyevent KEYCODE_WAKEUP")
@@ -505,13 +523,37 @@ def apk_cek(ag: Agent, oturum: Path, uygulamalar: list, hatalar: list):
     return alinan
 
 
-def izin_bekle(ag: Agent, bekleme=300) -> bool:
-    """Telefonda "Tüm dosyalara erişim" iznini ister ve onaylanmasını bekler."""
+def depolama_izni_ver() -> bool:
+    """
+    "Tüm dosyalara erişim" iznini adb üzerinden verir (appops).
+
+    MANAGE_EXTERNAL_STORAGE bir çalışma zamanı izni değil, bir "app op"tur: `pm grant` ile verilemez ama
+    adb kabuğu UPDATE_APP_OPS_STATS iznine sahip olduğu için `appops set` çoğu cihazda çalışır ve telefonda
+    onay ekranı gerekmez. Çalışmazsa kullanıcı onayına düşülür.
+    """
+    for komut in (f"appops set {PAKET} MANAGE_EXTERNAL_STORAGE allow",
+                  f"cmd appops set {PAKET} MANAGE_EXTERNAL_STORAGE allow"):
+        r = core.adb("shell", komut)
+        cikti = ((r.stdout or "") + (r.stderr or "")).strip()
+        if r.returncode == 0 and not any(x in cikti for x in ("Error", "Exception", "Permission Denial", "Usage:")):
+            return True
+    return False
+
+
+def izin_bekle(ag: Agent, bekleme=300) -> tuple[bool, str]:
+    """
+    "Tüm dosyalara erişim" iznini sağlar. (izin_var, nasıl) döndürür.
+
+    Önce adb ile (appops) verilmeye çalışılır; olmazsa telefonda izin ekranı açılır ve onay beklenir.
+    """
     d = ag.dosya_izni()
     if d.get("izin"):
-        return True
+        return True, "zaten vardı"
     if int(d.get("sdk", 0)) < 30:
-        return bool(d.get("izin"))          # Android 10 ve öncesi: izin kurulumda verilir
+        return bool(d.get("izin")), "kurulumda"          # Android 10 ve öncesi
+    if depolama_izni_ver() and ag.dosya_izni().get("izin"):
+        print("    'Tüm dosyalara erişim' izni adb ile verildi (telefonda onay gerekmedi).")
+        return True, "adb (appops)"
     print("\n>>> TELEFONA BAKIN: 'Tüm dosyalara erişim' ekranı açılıyor.")
     print("    Listeden 'Ambar Agent'ı seçip izni AÇIN; çıkarma kendiliğinden sürecek.")
     d = ag.dosya_izni(iste=True)
@@ -523,10 +565,10 @@ def izin_bekle(ag: Agent, bekleme=300) -> bool:
         time.sleep(2)
         if ag.dosya_izni().get("izin"):
             print("    İzin verildi, dosyalar okunacak.")
-            return True
+            return True, "kullanıcı onayı"
         core.ilerleme(None, f"Telefonda izin bekleniyor ({int(son - time.time())} sn)")
     print("    İzin verilmedi; yalnızca ajanın okuyabildiği dosyalar alınacak.")
-    return False
+    return False, "verilmedi"
 
 
 def _kok_klasor(kok: dict) -> str:
@@ -543,11 +585,11 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300) -> dict:
     Çıktı: <oturum>/sdcard/... (ve varsa depolama_<kart>/...), dosya listesi agent/ham/dosyalar.jsonl,
     alınamayanlar cekilemeyenler.txt. Zaten çekilmiş ve boyutu aynı olan dosyalar atlanır.
     """
-    izin = izin_bekle(ag, bekleme)
+    izin, izin_nasil = izin_bekle(ag, bekleme)
     kokler = [k for k in ag.json("kokler") if "_hata" not in k]
     if not kokler:
         print("    UYARI: depolama kökü bulunamadı, dosyalar alınamıyor.")
-        return {"izin": izin, "dosya": 0, "bayt": 0, "alinamayan": 0}
+        return {"izin": izin, "izin_nasil": izin_nasil, "dosya": 0, "bayt": 0, "alinamayan": 0}
 
     ham = oturum / "agent" / "ham"
     ham.mkdir(parents=True, exist_ok=True)
@@ -613,8 +655,64 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300) -> dict:
         print(f"    UYARI: {len(hatalar)} öğe alınamadı. Liste: cekilemeyenler.txt")
     print(f"    {alinan} dosya alındı" + (f", {atlanan} dosya zaten vardı" if atlanan else "")
           + f" ({core.boyut_yaz(alinan_bayt)})")
-    return {"izin": izin, "dosya": alinan, "atlanan": atlanan, "bayt": alinan_bayt,
-            "listelenen": toplam_dosya, "alinamayan": len(hatalar)}
+    return {"izin": izin, "izin_nasil": izin_nasil, "dosya": alinan, "atlanan": atlanan,
+            "bayt": alinan_bayt, "listelenen": toplam_dosya, "alinamayan": len(hatalar)}
+
+
+def maske_cek(hedef: Path):
+    """
+    Yalnızca telefonun maskelediği alanları açmak için kısa bir Ambar Agent oturumu.
+
+    Hesapları AccountManager'dan (tam adresler) ve SIM aboneliklerini TelephonyManager'dan (maskesiz numara,
+    operatör, ülke) okur; dosya çekmez. Çıktı normal bir agent çıkarması olduğu için inceleme programı bunu
+    aynı cihazın eski yedekleriyle birleştirir ve oradaki maskeli kayıtları çözer. Birkaç saniye sürer.
+    """
+    bas = core.simdi()
+    model = core.cihaz_kontrol()
+    oturum = hedef / f"{core.guvenli_ad(model)}_agent_{core.zaman_damgasi()}"
+    k, ham = oturum / "kayitlar", oturum / "agent" / "ham"
+    k.mkdir(parents=True, exist_ok=True)
+    ham.mkdir(parents=True, exist_ok=True)
+    notlar, sayilar = [], {}
+    ag = Agent()
+    print(">>> Ambar Agent telefona kuruluyor (yalnızca maskeli alanlar okunacak)...")
+    core.ilerleme(None, "Ambar Agent kuruluyor")
+    ag.kur()
+    try:
+        bilgi = ag.baslat()
+        (oturum / "agent" / "bilgi.json").write_text(json.dumps(bilgi, ensure_ascii=False, indent=1),
+                                                    encoding="utf-8")
+        print(f"    Bağlandı: {bilgi.get('marka')} {bilgi.get('model')} (Android {bilgi.get('android')})")
+        core.ilerleme(40, "Agent: hesaplar")
+        hesap = ag.json("hesaplar")
+        if not _hata_mi(hesap):
+            (oturum / "agent" / "hesaplar.json").write_text(json.dumps(hesap, ensure_ascii=False, indent=1),
+                                                           encoding="utf-8")
+            sayilar["hesaplar"] = len(hesap)
+            print(f"    {'hesaplar':<14} {len(hesap)} kayıt (maskesiz)")
+        else:
+            notlar.append(f"hesaplar: {hesap[0]['_hata']}")
+        core.ilerleme(70, "Agent: SIM")
+        sim = sim_oku(ag, ham, notlar)
+        if sim:
+            (k / "sim_agent.json").write_text(json.dumps(sim, ensure_ascii=False, indent=1), encoding="utf-8")
+            sayilar["sim"] = len(sim)
+            print(f"    {'sim':<14} {len(sim)} abonelik (maskesiz)")
+        core.hesaplari_al(k)                      # dumpsys kaynakları da kalsın (karşılaştırma için)
+    finally:
+        core.ilerleme(95, "Ambar Agent kaldırılıyor")
+        kaldirildi = ag.bitir()
+        print(f">>> Ambar Agent {'telefondan kaldırıldı' if kaldirildi else 'KALDIRILAMADI - telefondan elle kaldırın'}.")
+    if notlar:
+        (oturum / "agent" / "okunamayanlar.txt").write_text("\n".join(notlar) + "\n", encoding="utf-8")
+    core.manifest_yaz(oturum, "agent", {"kayit_sayilari": sayilar, "agent_kaldirildi": kaldirildi,
+                                        "amac": "maskeli alanların açılması"}, baslangic=bas)
+    core.manifest_bitir(oturum)
+    core.sha_listesi(oturum)
+    print(f"\nTAMAM: {oturum}")
+    print("    İnceleme programını yenileyin: aynı cihazın eski yedeklerindeki maskeli hesap ve SIM")
+    print("    kayıtları bu çıkarmayla çözülür.")
+    return oturum
 
 
 def agent_cek(hedef: Path, dosyalar: bool = False):

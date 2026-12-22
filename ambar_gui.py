@@ -673,9 +673,10 @@ class Uygulama(tk.Tk):
                           "Bazı veriler cihaza göre alınamaz: Android 6 ve sonrasında tarayıcı verisi "
                           "paylaşılmaz, Google Mesajlar RCS'yi yalnızca kendi veritabanında tutar, Android 10 ve "
                           "sonrasında kayıtlı Wi-Fi ağları listelenmez. Alınamayanlar okunamayanlar.txt'ye yazılır.",
-                          "'Tüm dosyaları da çıkart' seçilirse telefonda 'Tüm dosyalara erişim' izin ekranı açılır. "
-                          "Listeden Ambar Agent'ı seçip izni açın; dahili bellekteki ve takılı SD karttaki tüm "
-                          "dosyalar USB üzerinden alınır. İzin verilmezse çıkarma yalnızca kayıtlarla sürer.",
+                          "'Tüm dosyaları da çıkart' seçilirse 'Tüm dosyalara erişim' izni önce adb ile "
+                          "(appops) verilmeye çalışılır; bu çoğu cihazda telefonda onay gerektirmez. Olmazsa "
+                          "telefonda izin ekranı açılır: listeden Ambar Agent'ı seçip izni açın. İzin alınınca "
+                          "dahili bellekteki ve takılı SD karttaki tüm dosyalar USB üzerinden alınır.",
                           "Android 11 ve sonrasında Android/data ve Android/obb klasörleri bu izinle de okunamaz; "
                           "işletim sistemi engeller.",
                           "Ambar Agent'ın internet izni yoktur; veri yalnızca USB kablosu üzerinden, her oturumda "
@@ -688,6 +689,9 @@ class Uygulama(tk.Tk):
                      lambda h: __import__("ambar_agent").agent_cek(h)),
                     ("Tüm dosyaları da çıkart", "Kullanıcı verileri + tüm dosyalar ve APK'lar (telefonda onay gerekir)",
                      "E8B7", lambda h: __import__("ambar_agent").agent_cek(h, dosyalar=True)),
+                    ("Maskeli verileri aç (hesaplar + SIM)",
+                     "Telefonun maskelediği hesap adresleri ve SIM numarasını açar; dosya çekmez", "E8D7",
+                     lambda h: __import__("ambar_agent").maske_cek(h)),
                     ("Agent APK'sını telefona kopyala", "USB'den kurulum engelliyse: APK'yı İndirilenler'e kopyalar",
                      "E896", lambda h: self._agent_apk_kopyala()),
                     ("Ambar Agent'ı telefondan kaldırın", "Önceki bir işlemden kalan ajan uygulamasını siler", "E74D",
