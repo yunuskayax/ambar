@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.3.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.3.1-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -188,7 +188,7 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 
 Dizin, etiketler ve notlar `%LOCALAPPDATA%\Ambar\incele` içinde tutulur; **delil klasörlerine hiçbir şey yazılmaz**.
 
-> **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). **Android Agent** hesapları AccountManager'dan okuduğu için adresler maskesiz gelir ve maskeli kayıtların yerine geçer. Agent kullanılmadıysa Ambar, diğer sistem dökümlerindeki adresleri de kaydeder (`kayitlar/hesap_kaynaklari.txt`) ve inceleme programı maskeli adı bunlarla eşleştirir. **Kaynak** sütunu her kaydın nereden çözüldüğünü yazar; çözülemezse "cihaz maskeledi" notu düşülür.
+> **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). Ambar, telefonun diğer dökümlerindeki **açık** adresleri ve `Messenger/com.facebook.messenger` gibi hesap adı/tür çiftlerini `kayitlar/hesap_kaynaklari.txt` dosyasına kaydeder; inceleme programı maskeli adı bunlarla eşleştirip tam değeri gösterir. **Android Agent** hesapları AccountManager'dan okuduğu için adresler maskesiz gelir ve maskeli kayıtların yerine geçer. Agent kullanılmadıysa Ambar, diğer sistem dökümlerindeki adresleri de kaydeder (`kayitlar/hesap_kaynaklari.txt`) ve inceleme programı maskeli adı bunlarla eşleştirir. **Kaynak** sütunu her kaydın nereden çözüldüğünü yazar; çözülemezse "cihaz maskeledi" notu düşülür.
 
 ### Dışa aktarma sihirbazı
 

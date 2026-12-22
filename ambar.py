@@ -35,7 +35,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.3.0"
+SURUM = "2.3.1"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -442,6 +442,8 @@ HESAP_KAYNAKLARI = [
     "dumpsys package com.google.android.gms",
 ]
 _EPOSTA = r"[A-Za-z0-9._%+\-*]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"
+# "Messenger/com.facebook.messenger" gibi hesap adı/tür çiftleri: maskeli hesap adlarını çözmek için
+_HESAP_CIFTI = r"[^\s/\[\]{}]{2,60}/(?:com|www|org|net)\.[\w.]+"
 
 
 def hesaplari_al(hedef: Path) -> int:
@@ -455,7 +457,8 @@ def hesaplari_al(hedef: Path) -> int:
             cikti = adb("shell", komut).stdout or ""
         except Exception:
             continue
-        bulunan = sorted({s.strip() for s in cikti.splitlines() if re.search(_EPOSTA, s)})
+        bulunan = sorted({s.strip() for s in cikti.splitlines()
+                          if re.search(_EPOSTA, s) or re.search(_HESAP_CIFTI, s)})
         if bulunan:
             satirlar.append(f"### {komut}")
             satirlar += bulunan[:2000]
@@ -1505,6 +1508,8 @@ def main():
     g = alt.add_parser("agent", help="Ambar Agent ile çıkarma (rehber, takvim, MMS ekleri, uygulamalar)")
     g.add_argument("--dosyalar", action="store_true",
                    help="Telefondaki tüm dosyaları da çek (Android 11+: telefonda izin onayı gerekir)")
+    g.add_argument("--maske", action="store_true",
+                   help="Yalnızca maskeli alanları aç (hesaplar + SIM); dosya ve kayıt çekilmez")
     i = alt.add_parser("incele", help="Yedekleri inceleme programını aç (tarayıcıda)")
     i.add_argument("--port", type=int, default=0)
     n = alt.add_parser("notlar", help="Xiaomi Notlar yedeğini çek ve metne çevir")
@@ -1551,7 +1556,10 @@ def main():
         mibackup_cek(a.hedef)
     elif a.komut == "agent":
         import ambar_agent
-        ambar_agent.agent_cek(a.hedef, dosyalar=a.dosyalar)
+        if a.maske:
+            ambar_agent.maske_cek(a.hedef)
+        else:
+            ambar_agent.agent_cek(a.hedef, dosyalar=a.dosyalar)
     elif a.komut == "komple":
         komple_yedek(a.hedef, ab_al=not a.ab_yok, sdcard=not a.sdcard_yok,
                      apk=not a.apk_yok, ozet=not a.ozet_yok)

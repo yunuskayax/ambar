@@ -288,6 +288,8 @@ def _dosya_uygulamasi(rel: str):
 
 EPOSTA = re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 HESAP = re.compile(r"Account \{name=([^,]+), type=([^}]+)\}")
+# "Messenger/com.facebook.messenger" gibi çiftler: e-posta olmayan hesap adlarının maskesini çözer
+HESAP_CIFTI = re.compile(r"([^\s/\[\]{}\"']{2,60})/((?:com|www|org|net)\.[\w.]+)")
 
 
 def maske_coz(ad: str, adaylar: dict):
@@ -312,7 +314,7 @@ def _hesaplari_yaz(db, hesaplar: list, adaylar: dict):
             if tam:
                 ad, kaynak = tam, f"{dosya} (maske çözüldü: {nereden})"
             else:
-                kaynak = f"{dosya} (cihaz maskeledi)"
+                kaynak = f"{dosya} (cihaz maskeledi · Android Agent ile açılır)"
         if (ad.lower(), tur) in gorulen:
             continue
         gorulen.add((ad.lower(), tur))
@@ -374,7 +376,7 @@ def _sim_satiri(a: dict, kaynak: str):
             "-".join(x for x in (a.get("mcc"), a.get("mnc")) if x) or None, bos((a.get("countryIso") or "").upper()),
             "eSIM" if a.get("isEmbedded") in ("1", "true") else "Fiziksel SIM",
             {"1": "Açık", "0": "Kapalı"}.get(a.get("isWifiCallingEnabled")), bos(a.get("cardString")),
-            kaynak + (" (Android maskeledi)" if maskeli else ""))
+            kaynak + (" (Android maskeledi · Android Agent ile açılır)" if maskeli else ""))
 
 
 def _sim_yaz(db, cid, kok: Path):
@@ -419,7 +421,7 @@ def _sim_yaz(db, cid, kok: Path):
                 if _maskeli(eski):
                     cozulen.append(kolon)
         if guncel:
-            kaynak = (mevcut["kaynak"] or "").replace(" (Android maskeledi)", "")
+            kaynak = (mevcut["kaynak"] or "").replace(" (Android maskeledi · Android Agent ile açılır)", "")
             if cozulen:
                 kaynak += f" (maske çözüldü: Ambar Agent - {', '.join(cozulen)})"
             elif "Ambar Agent" not in kaynak:
@@ -540,6 +542,22 @@ def _agent_ek_yaz(db, cid, k: Path):
 MEDYA_TUR = {"goruntu": "Görüntü", "video": "Video", "ses": "Ses", "indirilen": "İndirilen"}
 
 
+def _sim_tekille(db):
+    """Aynı abonelik birden çok yedekte geçerse tek satır bırakılır; maskesiz kayıt tercih edilir."""
+    satirlar = db.execute("SELECT id, cikarma, sub_id, numara, iccid, imsi FROM sim_kartlari "
+                          "WHERE sub_id IS NOT NULL AND sub_id <> ''").fetchall()
+    grup = {}
+    for sid, cikarma, sub, numara, iccid, imsi in satirlar:
+        puan = sum(0 if (_maskeli(v) or not v) else 1 for v in (numara, iccid, imsi))
+        grup.setdefault((cikarma, sub), []).append((puan, sid))
+    for liste in grup.values():
+        if len(liste) < 2:
+            continue
+        liste.sort(reverse=True)                  # en çok maskesiz alanı olan kalsın
+        for _, sid in liste[1:]:
+            db.execute("DELETE FROM sim_kartlari WHERE id=?", (sid,))
+
+
 def _sim_etiketle(db):
     """Çağrı / mesaj / SIM rehberindeki abonelik numarasını 'Operatör (#1)' biçimine çevirir."""
     for sid, op, ad, icc in db.execute("SELECT sub_id, operator, gorunen_ad, iccid FROM sim_kartlari "
@@ -550,6 +568,28 @@ def _sim_etiketle(db):
             on = (icc or "").split("[")[0]
             if len(on) >= 6:    # eski Android: çağrı kaydında abonelik yerine ICCID
                 db.execute(f"UPDATE {tablo} SET sim=? WHERE length(sim) >= 15 AND sim LIKE ?", (etiket, on + "%"))
+
+
+def _cikarma_imzasi(yol: str) -> list:
+    """
+    Çıkarma klasörünün parmak izi: dizin önbelleğinin ne zaman yenileneceğini belirler.
+
+    Yalnızca klasörün mtime'ına bakmak yetmez; çıkarma sürerken kurulan dizin, sonradan kayitlar/ veya
+    agent/ içine yazılan dosyaları görmez ve eski (ör. maskeli) kayıtlar önbellekte kalırdı. Bu yüzden
+    dizine giren küçük klasörlerdeki dosyaların adı/boyutu/zamanı da imzaya katılır (sdcard taranmaz).
+    """
+    p = Path(yol)
+    ogeler = []
+    for alt in ("", "kayitlar", "cihaz_bilgisi", "agent", "agent/ham", "mibackup"):
+        d = p / alt if alt else p
+        try:
+            for f in sorted(d.iterdir()):
+                if f.is_file():
+                    st = f.stat()
+                    ogeler.append((alt, f.name, st.st_size, int(st.st_mtime)))
+        except OSError:
+            continue
+    return [yol, hashlib.sha1(json.dumps(ogeler).encode("utf-8")).hexdigest()]
 
 
 def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
@@ -616,16 +656,20 @@ def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
             if hp.exists():
                 metin = hp.read_text(encoding="utf-8", errors="replace")
                 hesaplar += [(a.strip(), t.strip(), f"{alt}/hesaplar.txt") for a, t in HESAP.findall(metin)]
+            klasor = kok / alt
+            if klasor.is_dir():
+                for tp in klasor.glob("*.txt"):
+                    metin = tp.read_text(encoding="utf-8", errors="replace")
+                    for e in EPOSTA.findall(metin):
+                        adaylar.setdefault(e, f"{alt}/{tp.name}")
+                    for ad, _tur in HESAP_CIFTI.findall(metin):     # e-posta olmayan hesap adları
+                        if "*" not in ad:
+                            adaylar.setdefault(ad, f"{alt}/{tp.name}")
         # Ambar Agent AccountManager'dan okur: adresler MASKESİZ gelir (dumpsys'in a***@x.com'u yerine geçer)
         for r in _json(kok / "agent" / "hesaplar.json", []) or []:
             if r.get("ad"):
                 hesaplar.append((r["ad"].strip(), (r.get("tur") or "").strip(), "Ambar Agent (maskesiz)"))
                 adaylar.setdefault(r["ad"].strip(), "Ambar Agent")
-            klasor = kok / alt
-            if klasor.is_dir():
-                for tp in klasor.glob("*.txt"):
-                    for e in EPOSTA.findall(tp.read_text(encoding="utf-8", errors="replace")):
-                        adaylar.setdefault(e, f"{alt}/{tp.name}")
         for (yol,) in db.execute("SELECT yol FROM dosyalar WHERE cikarma=? AND yol LIKE '%@%'", (cid,)):
             for e in EPOSTA.findall(yol.replace("/", " ")):
                 adaylar.setdefault(e, "dosya yolu")
@@ -660,6 +704,7 @@ def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
                                 uid, 1 if paket in ucuncu else 0, 1 if apk_klasor.is_dir() else 0, apk_yol,
                                 sad, ilk, gnc))
     _hesaplari_yaz(db, hesaplar, adaylar)
+    _sim_tekille(db)
     _sim_etiketle(db)
     db.execute("INSERT INTO meta VALUES('olusturma', ?)", (datetime.datetime.now().isoformat(),))
     db.commit()
@@ -738,7 +783,7 @@ class Durum:
     def db(self, cid: str, yeniden=False) -> sqlite3.Connection:
         with KILIT:
             g = self.cihaz(cid)
-            imza = json.dumps([DIZIN_SURUM] + [(c["yol"], os.path.getmtime(c["yol"])) for c in g["cikarmalar"]])
+            imza = json.dumps([DIZIN_SURUM] + [_cikarma_imzasi(c["yol"]) for c in g["cikarmalar"]])
             # Ad kök klasöre de bağlı: aynı cihazın farklı klasörlerdeki yedekleri birbirinin dizinini ezmesin
             yol = CALISMA / f"dizin_{_id(str(self.kok.resolve()) + cid)}.sqlite"
             if not yeniden and cid in self.dbler:
