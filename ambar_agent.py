@@ -296,7 +296,7 @@ class Agent:
                 pass
         return yazilan, None
 
-    def bitir(self):
+    def bitir(self, kaldir: bool = True):
         try:
             if self.sok:
                 list(self.cerceveler("bitir"))
@@ -307,6 +307,8 @@ class Agent:
             core.adb("forward", "--remove", f"tcp:{self.port}")
         core.adb("shell", f"am force-stop {PAKET}")
         apk_telefondan_sil()                    # elle kurulumdan kalan APK varsa telefondan silinir
+        if not kaldir:
+            return False
         r = core.adb("uninstall", PAKET)
         return "Success" in (r.stdout or "")
 
@@ -317,6 +319,16 @@ def _jsonl(yol: Path, satirlar):
     with open(yol, "w", encoding="utf-8") as f:
         for r in satirlar:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def _kaldirilsin_mi(soru) -> bool:
+    """İşlem sonunda ajanın telefondan kaldırılıp kaldırılmayacağı. soru=None ise kaldırılır."""
+    if soru is None:
+        return True
+    try:
+        return bool(soru())
+    except Exception:
+        return True                              # soru sorulamadıysa telefonda iz bırakma
 
 
 def _hata_mi(satirlar):
@@ -659,7 +671,7 @@ def dosyalari_cek(ag: Agent, oturum: Path, bekleme=300) -> dict:
             "bayt": alinan_bayt, "listelenen": toplam_dosya, "alinamayan": len(hatalar)}
 
 
-def maske_cek(hedef: Path):
+def maske_cek(hedef: Path, kaldir_sor=None):
     """
     Yalnızca telefonun maskelediği alanları açmak için kısa bir Ambar Agent oturumu.
 
@@ -700,12 +712,14 @@ def maske_cek(hedef: Path):
             print(f"    {'sim':<14} {len(sim)} abonelik (maskesiz)")
         core.hesaplari_al(k)                      # dumpsys kaynakları da kalsın (karşılaştırma için)
     finally:
-        core.ilerleme(95, "Ambar Agent kaldırılıyor")
-        kaldirildi = ag.bitir()
-        print(f">>> Ambar Agent {'telefondan kaldırıldı' if kaldirildi else 'KALDIRILAMADI - telefondan elle kaldırın'}.")
+        kaldirilsin = _kaldirilsin_mi(kaldir_sor)
+        core.ilerleme(95, "Ambar Agent kaldırılıyor" if kaldirilsin else "Ambar Agent telefonda bırakılıyor")
+        kaldirildi = ag.bitir(kaldir=kaldirilsin)
+        print(f">>> Ambar Agent {'telefondan kaldırıldı' if kaldirildi else 'telefonda bırakıldı'}.")
     if notlar:
         (oturum / "agent" / "okunamayanlar.txt").write_text("\n".join(notlar) + "\n", encoding="utf-8")
     core.manifest_yaz(oturum, "agent", {"kayit_sayilari": sayilar, "agent_kaldirildi": kaldirildi,
+                                        "kaldirma_istegi": "kaldırıldı" if kaldirilsin else "telefonda bırakıldı",
                                         "amac": "maskeli alanların açılması"}, baslangic=bas)
     core.manifest_bitir(oturum)
     core.sha_listesi(oturum)
@@ -715,7 +729,7 @@ def maske_cek(hedef: Path):
     return oturum
 
 
-def agent_cek(hedef: Path, dosyalar: bool = False):
+def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
     """
     Android Agent ile çıkarma. Çıktı: <model>_agent_<zaman>/ (kayitlar/, agent/ham/, rehber_fotograflari/, mms_ekleri/).
 
@@ -838,12 +852,18 @@ def agent_cek(hedef: Path, dosyalar: bool = False):
                 with open(oturum / "cekilemeyenler.txt", "a", encoding="utf-8") as f:
                     f.write("\n".join(hatalar) + "\n")
     finally:
-        core.ilerleme(95, "Ambar Agent kaldırılıyor")
-        kaldirildi = ag.bitir()
-        print(f">>> Ambar Agent {'telefondan kaldırıldı' if kaldirildi else 'KALDIRILAMADI - telefondan elle kaldırın'}.")
+        kaldirilsin = _kaldirilsin_mi(kaldir_sor)
+        core.ilerleme(95, "Ambar Agent kaldırılıyor" if kaldirilsin else "Ambar Agent telefonda bırakılıyor")
+        kaldirildi = ag.bitir(kaldir=kaldirilsin)
+        if not kaldirilsin:
+            print(">>> Ambar Agent telefonda BIRAKILDI (isteğiniz üzerine). Telefondan kaldırmak için: "
+                  "Ayarlar > Uygulamalar > Ambar Agent > Kaldır, ya da yöntem sayfasındaki kaldırma kartı.")
+        else:
+            print(f">>> Ambar Agent {'telefondan kaldırıldı' if kaldirildi else 'KALDIRILAMADI - telefondan elle kaldırın'}.")
     if notlar:
         (oturum / "agent" / "okunamayanlar.txt").write_text("\n".join(notlar) + "\n", encoding="utf-8")
     core.manifest_yaz(oturum, "agent", {"kayit_sayilari": sayilar, "agent_kaldirildi": kaldirildi,
+                                        "kaldirma_istegi": "kaldırıldı" if kaldirilsin else "telefonda bırakıldı",
                                         "elle_kurulum": bool(getattr(ag, "elle_kuruldu", False)),
                                         "telefona_yazilan": ELLE_APK if getattr(ag, "elle_kuruldu", False) else None},
                       baslangic=bas)

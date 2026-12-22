@@ -167,10 +167,16 @@ def cikarmalari_bul(kok: Path) -> list[dict]:
     return sorted(bulunan, key=lambda c: c["tarih"] or "")
 
 
-def cihazlari_grupla(cikarmalar: list[dict]) -> list[dict]:
+def cihazlari_grupla(cikarmalar: list[dict], birlesim: dict | None = None) -> list[dict]:
+    """
+    Çıkarmaları cihaza göre gruplar. birlesim, kullanıcının elle birleştirdiği cihazların
+    anahtar -> hedef anahtar eşlemesidir (aynı telefon ayrı kartlarda göründüğünde kullanılır).
+    """
+    birlesim = birlesim or {}
     gruplar: dict[str, dict] = {}
     for c in cikarmalar:
-        g = gruplar.setdefault(c["cihaz_anahtar"], {"id": _id(c["cihaz_anahtar"]), "cikarmalar": [], "cihaz": {}})
+        anahtar = birlesim.get(c["cihaz_anahtar"], c["cihaz_anahtar"])
+        g = gruplar.setdefault(anahtar, {"id": _id(anahtar), "cikarmalar": [], "cihaz": {}})
         g["cikarmalar"].append(c)
         for k, v in c["cihaz"].items():      # en dolu bilgi kazanır
             g["cihaz"].setdefault(k, v)
@@ -179,6 +185,8 @@ def cihazlari_grupla(cikarmalar: list[dict]) -> list[dict]:
         g["baslik"] = d.get("ticari_ad") or " ".join(x for x in (d.get("marka", "").title(), d.get("model")) if x) \
             or "Bilinmeyen cihaz"
         g["son_tarih"] = max((c["tarih"] or "") for c in g["cikarmalar"])
+        g["anahtarlar"] = sorted({c["cihaz_anahtar"] for c in g["cikarmalar"]})
+        g["birlesik"] = len(g["anahtarlar"]) > 1
     return sorted(gruplar.values(), key=lambda g: g["son_tarih"], reverse=True)
 
 
@@ -720,6 +728,7 @@ def inceleme_db():
                         CREATE TABLE IF NOT EXISTS cihaz_notlari(cihaz TEXT PRIMARY KEY, metin TEXT, tarih TEXT);
                         CREATE TABLE IF NOT EXISTS ayarlar(anahtar TEXT PRIMARY KEY, deger TEXT);
                         CREATE TABLE IF NOT EXISTS olay_bilgisi(cihaz TEXT PRIMARY KEY, deger TEXT, tarih TEXT);
+                        CREATE TABLE IF NOT EXISTS cihaz_birlesim(anahtar TEXT PRIMARY KEY, hedef TEXT);
                         CREATE TABLE IF NOT EXISTS wa_cozulen(cihaz TEXT, cikarma TEXT, yol TEXT, paket TEXT, hesap TEXT,
                             db_yol TEXT, sha256 TEXT, dogrulandi INTEGER, sohbet INTEGER, mesaj INTEGER, tarih TEXT,
                             PRIMARY KEY(cihaz, cikarma, yol));""")
@@ -737,8 +746,55 @@ class Durum:
         self.idb = inceleme_db()
         self.yenile()
 
+    def birlesim(self) -> dict:
+        """Kullanıcının birleştirdiği cihazlar: anahtar -> hedef anahtar."""
+        try:
+            return {a: h for a, h in self.idb.execute("SELECT anahtar, hedef FROM cihaz_birlesim")}
+        except sqlite3.Error:
+            return {}
+
     def yenile(self):
-        self.cihazlar = cihazlari_grupla(cikarmalari_bul(self.kok))
+        self.cihazlar = cihazlari_grupla(cikarmalari_bul(self.kok), self.birlesim())
+
+    def _anahtarlar(self, cihaz_id: str) -> list[str]:
+        g = next((x for x in self.cihazlar if x["id"] == cihaz_id), None)
+        if not g:
+            raise KeyError(f"Cihaz bulunamadı: {cihaz_id}")
+        return g["anahtarlar"]
+
+    def birlestir(self, cihaz_idleri: list[str]) -> str:
+        """Seçilen cihazları tek cihaz altında toplar; en çok çıkarması olan hedef alınır."""
+        if len(cihaz_idleri) < 2:
+            raise KeyError("Birleştirmek için en az iki cihaz seçin")
+        gruplar = [next(x for x in self.cihazlar if x["id"] == i) for i in cihaz_idleri]
+        hedef_grup = max(gruplar, key=lambda g: (len(g["cikarmalar"]), g["son_tarih"]))
+        hedef = hedef_grup["anahtarlar"][0]
+        with KILIT:
+            for g in gruplar:
+                for a in g["anahtarlar"]:
+                    if a != hedef:
+                        self.idb.execute("INSERT OR REPLACE INTO cihaz_birlesim VALUES(?,?)", (a, hedef))
+            # hedefi başka bir cihaza bağlı olanlar da taşınsın
+            self.idb.execute("UPDATE cihaz_birlesim SET hedef=? WHERE hedef IN "
+                             "(SELECT anahtar FROM cihaz_birlesim WHERE hedef=?)", (hedef, hedef))
+            self.idb.commit()
+            for db in self.dbler.values():
+                db.close()
+            self.dbler.clear()
+        self.yenile()
+        return _id(hedef)
+
+    def ayir(self, cihaz_id: str):
+        """Birleştirilmiş cihazı tekrar ayırır."""
+        anahtarlar = self._anahtarlar(cihaz_id)
+        with KILIT:
+            for a in anahtarlar:
+                self.idb.execute("DELETE FROM cihaz_birlesim WHERE anahtar=? OR hedef=?", (a, a))
+            self.idb.commit()
+            for db in self.dbler.values():
+                db.close()
+            self.dbler.clear()
+        self.yenile()
 
     def kok_degistir(self, yeni: Path):
         """İnceleme ekranından yedek klasörünü değiştirir (programı yeniden açmaya gerek kalmaz)."""
@@ -1490,6 +1546,12 @@ class Isleyici(BaseHTTPRequestHandler):
                                    "surum": core.SURUM, "ambx": bool(getattr(st, "kap", None)),
                                    "yapimci": core.YAPIMCI, "web": core.WEB, "portable": st.portable,
                                    "rapor": rapor and {k: v for k, v in rapor.items() if k != "cihaz"}})
+            if u.path == "/api/birlestir":
+                idler = [x for x in (q.get("cihazlar") or "").split(",") if x]
+                return self._json({"cihaz": st.birlestir(idler)})
+            if u.path == "/api/ayir":
+                st.ayir(q.get("cihaz"))
+                return self._json({"tamam": True})
             if u.path == "/api/dogrula_durum":
                 return self._json(getattr(st, "dogrulama", None) or {})
             if u.path == "/api/disa_durum":

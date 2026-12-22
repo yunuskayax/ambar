@@ -35,7 +35,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.5.0"
+SURUM = "2.6.0"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -1756,6 +1756,8 @@ def main():
     g = alt.add_parser("agent", help="Ambar Agent ile çıkarma (rehber, takvim, MMS ekleri, uygulamalar)")
     g.add_argument("--dosyalar", action="store_true",
                    help="Telefondaki tüm dosyaları da çek (Android 11+: telefonda izin onayı gerekir)")
+    g.add_argument("--kaldir", action=argparse.BooleanOptionalAction, default=None,
+                   help="İşlem sonunda ajanı kaldır / telefonda bırak (verilmezse sorulur)")
     g.add_argument("--maske", action="store_true",
                    help="Yalnızca maskeli alanları aç (hesaplar + SIM); dosya ve kayıt çekilmez")
     i = alt.add_parser("incele", help="Yedekleri inceleme programını aç (tarayıcıda)")
@@ -1804,10 +1806,19 @@ def main():
         mibackup_cek(a.hedef, cikar=a.cikar)
     elif a.komut == "agent":
         import ambar_agent
+
+        def kaldir_sor():
+            if a.kaldir is not None:
+                return a.kaldir
+            if not sys.stdin or not sys.stdin.isatty():
+                return True
+            return (input("\nAmbar Agent telefondan kaldırılsın mı? [E/h]: ").strip().lower()
+                    not in ("h", "hayir", "hayır", "n", "no"))
+
         if a.maske:
-            ambar_agent.maske_cek(a.hedef)
+            ambar_agent.maske_cek(a.hedef, kaldir_sor=kaldir_sor)
         else:
-            ambar_agent.agent_cek(a.hedef, dosyalar=a.dosyalar)
+            ambar_agent.agent_cek(a.hedef, dosyalar=a.dosyalar, kaldir_sor=kaldir_sor)
     elif a.komut == "komple":
         komple_yedek(a.hedef, ab_al=not a.ab_yok, sdcard=not a.sdcard_yok,
                      apk=not a.apk_yok, ozet=not a.ozet_yok)

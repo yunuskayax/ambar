@@ -461,7 +461,15 @@ async function anaSayfa(ana) {
   D.portable = j.portable; D.rapor = j.rapor; D.ambx = j.ambx;
   ana.innerHTML = `<div class="sayfa">
     <div class="kirinti"><span class="ok">${ik("sag")}</span>Cihazlar
-      <div class="sag">${D.portable ? "" : `<button class="dugme" onclick="yenileCihazlar()">${ik("yenile")} Yeniden tara</button>`}</div></div>
+      <div class="sag">${D.portable ? "" : `
+        <button class="dugme" id="birlestir-kip">${ik("tel")} Cihazları birleştir</button>
+        <button class="dugme" onclick="yenileCihazlar()">${ik("yenile")} Yeniden tara</button>`}</div></div>
+    <div id="birlestir-cubuk" class="bilgi kok-satir" style="margin:0 0 14px; display:none">
+      <span>Aynı telefona ait olan kartları işaretleyip birleştirin; dosyalar yerinde kalır, yalnızca
+        inceleme bunları tek cihaz sayar.</span>
+      <span id="birlestir-sayi" class="soluk"></span>
+      <button class="dugme" id="birlestir-uygula" disabled>Birleştir</button>
+      <button class="dugme" id="birlestir-iptal">Vazgeç</button></div>
     ${D.portable ? `<div class="bilgi kok-satir" style="margin:0 0 14px"><span>Portable rapor: <b>${esc(D.kok)}</b> ·
       oluşturma ${esc((D.rapor.olusturma || "").replace("T", " "))} · ${esc(D.rapor.kapsam_adi || "")}
       (${sayi(D.rapor.dosya_adet)} dosya) · Ambar v${esc(D.rapor.ambar_surum || "")}</span>
@@ -470,12 +478,15 @@ async function anaSayfa(ana) {
       ${D.cihazlar.reduce((a, g) => a + g.cikarmalar.length, 0)} çıkarma</span>
       <button class="dugme" id="kok-degistir">${ik("dosya")} Klasörü değiştir...</button></div>`}
     ${D.cihazlar.length ? `<div class="cihaz-kartlari">${D.cihazlar.map(g => `
-      <div class="cihaz-kart" onclick="cihazAc('${g.id}')">
+      <div class="cihaz-kart" data-cihaz="${g.id}" onclick="cihazKartTik(event, '${g.id}')">
+        <input type="checkbox" class="birlestir-kutu" data-id="${g.id}" style="display:none; margin:4px 8px 0 0">
         <div class="tel">${ik("tel")}</div>
-        <div><h3>${esc(g.baslik)}</h3>
+        <div><h3>${esc(g.baslik)}${g.birlesik ? ` <span class="cip" title="Elle birleştirilmiş">${g.anahtarlar.length} kayıt birleşik</span>` : ""}</h3>
           <div class="alt">${esc([g.cihaz.marka, g.cihaz.model, g.cihaz.android && "Android " + g.cihaz.android].filter(Boolean).join(" · "))}</div>
           <div class="alt">Son çıkarma: ${esc((g.son_tarih || "").replace("T", " "))}</div>
           ${g.cikarmalar.map(c => `<span class="cip">${esc(c.tur_adi)}</span>`).join("")}
+          ${g.birlesik && !D.portable ? `<div style="margin-top:6px"><button class="dugme"
+             onclick="event.stopPropagation(); cihazAyir('${g.id}')">Birleştirmeyi geri al</button></div>` : ""}
         </div></div>`).join("")}</div>`
     : `<div class="kart bos-durum">${ik("tel")}Bu klasörde Ambar yedeği bulunamadı.<br>Ambar ile yedek alın veya
        <code>ambar.py -o &lt;klasör&gt; incele</code> ile başka bir klasör açın.</div>`}
@@ -494,6 +505,25 @@ async function anaSayfa(ana) {
       yaz.innerHTML = ok ? `<b style="color:var(--yesil)">Doğrulandı: ${sayi(d.oge)} öğe${d.tum_dosya ? " ve .sha256 özeti" : ""} eşleşiyor</b>`
         : `<b style="color:var(--kirmizi)">UYUMSUZ: ${d.hatali.length} öğe${d.tum_dosya === false ? ", dosya özeti (.sha256) tutmuyor" : ""}</b>`;
     }, 600);
+  };
+  const bk = $("#birlestir-kip"), bc = $("#birlestir-cubuk");
+  if (bk) bk.onclick = () => {
+    const acik = bc.style.display !== "none";
+    bc.style.display = acik ? "none" : "";
+    document.querySelectorAll(".birlestir-kutu").forEach(k => { k.style.display = acik ? "none" : "inline-block"; k.checked = false; });
+    birlestirSayac();
+  };
+  const bi = $("#birlestir-iptal");
+  if (bi) bi.onclick = () => bk.click();
+  const bu = $("#birlestir-uygula");
+  if (bu) bu.onclick = async () => {
+    const secili = [...document.querySelectorAll(".birlestir-kutu")].filter(k => k.checked).map(k => k.dataset.id);
+    if (secili.length < 2) return;
+    bu.disabled = true; bu.textContent = "Birleştiriliyor...";
+    try {
+      await api("/api/birlestir", {cihazlar: secili.join(",")});
+      await yenileCihazlar(true);
+    } catch (e) { alert(e.message); bu.disabled = false; bu.textContent = "Birleştir"; }
   };
   const kd = $("#kok-degistir");
   if (kd) kd.onclick = async () => {
@@ -714,6 +744,27 @@ const BOLUM_AD = {uygulamalar: ["Uygulamalar", "uygulama"], cagrilar: ["Çağrı
   sim_kartlari: ["SIM kartlar", "sim"], sim_rehberi: ["SIM rehberi", "kisi"], sim_dosyalari: ["SIM dosya sistemi", "cip"],
   rehber: ["Rehber", "kisi"], takvim: ["Takvim", "zaman"], tarayici: ["Tarayıcı", "kure"],
   sozluk: ["Sözlük", "sozluk"], medya: ["Medya bilgisi", "medya"], wifi: ["Wi-Fi ağları", "wifi"]};
+function birlestirSayac() {
+  const n = [...document.querySelectorAll(".birlestir-kutu")].filter(k => k.checked).length;
+  const u = $("#birlestir-uygula"), y = $("#birlestir-sayi");
+  if (u) u.disabled = n < 2;
+  if (y) y.textContent = n ? `${n} cihaz seçildi` : "";
+}
+function cihazKartTik(e, cid) {
+  const cubuk = $("#birlestir-cubuk");
+  if (cubuk && cubuk.style.display !== "none") {        // birleştirme kipi: tıklama seçer
+    const kutu = e.currentTarget.querySelector(".birlestir-kutu");
+    if (e.target !== kutu) kutu.checked = !kutu.checked;
+    birlestirSayac();
+    return;
+  }
+  cihazAc(cid);
+}
+async function cihazAyir(cid) {
+  if (!confirm("Bu cihazın birleştirmesi geri alınsın mı? Çıkarmalar yine ayrı kartlarda görünecek.")) return;
+  await api("/api/ayir", {cihaz: cid});
+  await yenileCihazlar(true);
+}
 function bolumAc(cid, ad, filtre = {}, baslikEk = "") {
   const g = D.cihazlar.find(x => x.id === cid);
   if (ad === "rapor") return raporAc(cid);

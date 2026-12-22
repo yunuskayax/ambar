@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.5.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.6.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -157,6 +157,10 @@ elle kuruluma geçer:
 2. Telefonda **Dosyalar → İndirilenler → AmbarAgent.apk → Yükle** ("Yine de yükle") deyin.
 3. Program kurulumu bekler, görür görmez çıkarmaya kaldığı yerden devam eder ve **kopyalanan APK'yı telefondan siler**.
 
+> İşlem bitince **"Ambar Agent telefondan kaldırılsın mı?"** diye sorulur. Hayır derseniz ajan telefonda kalır
+> (aynı cihazdan tekrar veri alırken kurulum adımı atlanır); tercih yedeğin `ambar_bilgi.json` dosyasına yazılır.
+> Komut satırında `--kaldir` / `--no-kaldir` ile sorulmadan belirtilebilir.
+
 > Elle kurulumda telefona tek bir dosya yazılır (`/sdcard/Download/AmbarAgent.apk`) ve işlem sonunda silinir. Bu durum
 > yedeğin `ambar_bilgi.json` dosyasına `elle_kurulum` ve `telefona_yazilan` alanlarıyla kaydedilir. Yöntem sayfasındaki
 > **Agent APK'sını telefona kopyala** kartıyla bu adım elle de yapılabilir.
@@ -198,7 +202,7 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 
 **Yedekleri İncele** kartı (veya `python ambar.py incele`) kayıt klasöründeki yedekleri tarayıcıda açar. Program yalnızca bu bilgisayarda (`127.0.0.1`) çalışır, internet gerektirmez.
 
-- **Cihazlar:** Aynı telefonun komple, WhatsApp, kayıt ve not yedekleri tek cihaz altında birleşir.
+- **Cihazlar:** Aynı telefonun komple, WhatsApp, kayıt ve not yedekleri tek cihaz altında birleşir. Gruplama seri numarasına (yoksa modele) göre yapılır; aynı telefon ayrı kartlarda göründüğünde **Cihazları birleştir** düğmesiyle kartları işaretleyip tek cihazda toplayabilirsiniz. Dosyalar yerinde kalır, yalnızca inceleme bunları tek cihaz sayar; **Birleştirmeyi geri al** ile ayrılır.
 - **Cihaz paneli:** İstatistik, çıkarma bilgisi (başlangıç, bitiş, süre), sahip (hesaplar), **genel bilgi** (olay numarası, kanıt numarası, el koyma tarihi ve yeri, el koyan, mühür no vb. ve istenen kadar ek alan; raporların kapağına yazılır), cihaz bilgisi ve inceleyici notu.
 - **WhatsApp sohbetleri:** WhatsApp sayfasında yedeğin yanındaki **Anahtar gir** ile 64 haneli uçtan uca yedek anahtarı (crypt15) veya anahtar dosyası (`encrypted_backup.key`, ya da root ile alınmış `key` — crypt12/14) girilirse sohbetler çözülüp WhatsApp görünümünde açılır; medyalar yedekteki dosyalarla eşleştirilir. Anahtar saklanmaz; çözülen veritabanı `%LOCALAPPDATA%\Ambar\incele\whatsapp` altına yazılır.
 - **Genel bölümler:** Uygulamalar, Çağrılar, Dosyalar, Hesaplar, Kişiler, Mesajlar, Notlar, Tarayıcı, Medya bilgisi, Wi-Fi ağları, Sözlük ve Raporlar. Hepsinde arama, sıralama, sayfalama ve ayrıntı paneli var.

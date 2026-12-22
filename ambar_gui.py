@@ -645,6 +645,13 @@ class Uygulama(tk.Tk):
                     ("Komple yedek (adb backup olmadan)", "Telefonda onay gerektirmeyen tüm verilerin çıkarılması", "E7B8",
                      lambda h: core.komple_yedek(h, ab_al=False))])
         if a == "agent":
+            def kaldir_sor():
+                return self.ana_threadde(lambda: messagebox.askyesno(
+                    "Ambar Agent",
+                    "Çıkarma tamamlandı.\n\nAmbar Agent telefondan kaldırılsın mı?\n\n"
+                    "Hayır derseniz uygulama telefonda kalır; aynı cihazdan tekrar veri alacaksanız "
+                    "kurulum adımı atlanır. Telefonda iz bırakmamak için 'Evet' seçin.",
+                    icon="question", default="yes"))
             return dict(
                 giris="Bu yöntem, telefona geçici olarak kurulan Ambar Agent uygulamasıyla adb'nin tek başına okuyamadığı "
                       "verileri çıkarmak için tasarlanmıştır.",
@@ -681,17 +688,19 @@ class Uygulama(tk.Tk):
                           "işletim sistemi engeller.",
                           "Ambar Agent'ın internet izni yoktur; veri yalnızca USB kablosu üzerinden, her oturumda "
                           "değişen bir anahtarla aktarılır. Telefondaki hiçbir veri değiştirilmez."],
-                uyarilar=["İşlem bitince Ambar Agent telefondan otomatik olarak kaldırılır.",
+                uyarilar=["İşlem bitince 'Ambar Agent kaldırılsın mı?' diye sorulur. Hayır derseniz uygulama "
+                          "telefonda kalır ve aynı cihazdan tekrar veri alırken kurulum adımı atlanır.",
                           "Ambar Agent kaldırılamadıysa (kablo çıkarıldıysa vb.) aşağıdaki 'Ambar Agent'ı kaldır' "
                           "kartını kullanın veya telefonda Ayarlar > Uygulamalar > Ambar Agent > Kaldır'a basın."],
                 telefon=True, eylemler=[
                     ("Kullanıcı verilerini USB üzerinden çıkarın", "Kullanıcı verilerinin cihazdan çıkarılması", "E9F5",
-                     lambda h: __import__("ambar_agent").agent_cek(h)),
+                     lambda h: __import__("ambar_agent").agent_cek(h, kaldir_sor=kaldir_sor)),
                     ("Tüm dosyaları da çıkart", "Kullanıcı verileri + tüm dosyalar ve APK'lar (telefonda onay gerekir)",
-                     "E8B7", lambda h: __import__("ambar_agent").agent_cek(h, dosyalar=True)),
+                     "E8B7", lambda h: __import__("ambar_agent").agent_cek(h, dosyalar=True,
+                                                                           kaldir_sor=kaldir_sor)),
                     ("Maskeli verileri aç (hesaplar + SIM)",
                      "Telefonun maskelediği hesap adresleri ve SIM numarasını açar; dosya çekmez", "E8D7",
-                     lambda h: __import__("ambar_agent").maske_cek(h)),
+                     lambda h: __import__("ambar_agent").maske_cek(h, kaldir_sor=kaldir_sor)),
                     ("Agent APK'sını telefona kopyala", "USB'den kurulum engelliyse: APK'yı İndirilenler'e kopyalar",
                      "E896", lambda h: self._agent_apk_kopyala()),
                     ("Ambar Agent'ı telefondan kaldırın", "Önceki bir işlemden kalan ajan uygulamasını siler", "E74D",
