@@ -68,9 +68,10 @@ SMS_TUR = {"1": "Gelen", "2": "Giden", "3": "Taslak", "4": "Giden kutusu", "5": 
 MMS_KUTU = {"1": "Gelen", "2": "Giden", "3": "Taslak", "4": "Giden kutusu"}
 TUR_ADI = {"komple": "Komple yedek", "whatsapp": "WhatsApp yedeği", "kayitlar": "Çağrı ve mesaj kayıtları",
            "notlar": "Notlar yedeği", "sim": "SIM kart (telefondan)", "uicc": "SIM kart imajı (UICC)",
-           "agent": "Android Agent"}
+           "agent": "Android Agent", "mibackup": "MIUI yedeği (MiBackup)"}
 
-AD_DESENI = re.compile(r"^(?:(?P<model>.+?)_)?(?P<tur>komple|whatsapp|kayitlar|notlar|sim|uicc|agent)_(?P<ts>\d{8}_\d{6})$")
+AD_DESENI = re.compile(r"^(?:(?P<model>.+?)_)?(?P<tur>komple|whatsapp|kayitlar|notlar|sim|uicc|agent|mibackup)"
+                       r"_(?P<ts>\d{8}_\d{6})$")
 
 
 def _id(s: str) -> str:

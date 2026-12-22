@@ -8,6 +8,7 @@ Yalnızca programda gerçekten uygulanmış yöntemler listelenir; yeni yöntem 
 # anahtar: (düğme yazısı, kısa açıklama)
 YONTEM_KISA = {
     "komple": ("Komple", "Depolama + kayıtlar + adb backup + APK"),
+    "mibackup": ("MIUI Yedeği (MiBackup)", "Telefonun kendi yedekleme uygulamasının yedekleri (zip / .bak)"),
     "agent": ("Android Agent", "Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi, onayla tüm dosyalar (ajan uygulaması)"),
     "kayitlar": ("Kayıtlar", "Çağrı, SMS, MMS, hesaplar, SIM geçmişi"),
     "whatsapp": ("WhatsApp", "WhatsApp klasörü ve Oxygen ZIP"),
@@ -59,7 +60,7 @@ def yontemler(marka: str = "", android: str = "", sim_kart=False) -> list[tuple[
             n = "Android 5.0 veya üstü gerekir"
         out.append((y, n))
     if any(x in m for x in XIAOMI):
-        out += [("notlar_yeni", ""), ("notlar", "")]
+        out += [("mibackup", ""), ("notlar_yeni", ""), ("notlar", "")]
     return out
 
 

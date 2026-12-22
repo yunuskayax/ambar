@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.2.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.3.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -69,8 +69,9 @@ Bir yöntem kartına tıklandığında işlem hemen başlamaz. Önce yöntemin n
 | **SIM Kart İmajı (UICC)** | USB SIM / akıllı kart okuyucudaki (PC/SC, CCID) kartın dosya sistemini çıkarır: ICCID, IMSI, kendi numarası, operatör, rehber (ADN ve USIM telefon defteri), FDN/SDN, son aranan numaralar, SIM'deki SMS'ler, son konum (LOCI/PSLOCI/EPSLOCI), yasaklı / tercih edilen ağlar. 2G SIM ve 3G/4G USIM desteklenir. Kart yalnızca okunur; PIN'in kalan deneme hakkı 1 ise PIN gönderilmez. Tüm komutlar `uicc_apdu.txt`'e kaydedilir |
 | **SIM Bilgisi (telefondan)** | Telefona takılı ve daha önce takılmış tüm SIM kartların kaydı (operatör, numara, ICCID, IMSI, Wi-Fi arama), SIM rehberi ve SIM SMS'leri. İnceleme ekranında çağrı ve mesajların hangi SIM'den yapıldığı gösterilir |
 | **WhatsApp Yedeği** | `com.whatsapp` klasörünü otomatik bulur ve dosya tarihlerini koruyarak çeker. Çoklu hesapta her hesap için ayrı, **Oxygen Forensic** ile açılabilen ZIP üretir |
+| **MIUI Yedeği (MiBackup)** | Telefonun kendi yedekleme uygulamasının yedeklerini bulur ve çeker. Yeni sürümler (HyperOS) yedeği tek bir **`<tarih>.zip`** olarak, eskiler tarih adlı klasörde **`.bak`** dosyaları olarak yazar; ikisi de bulunur, içindekiler listelenir, SHA-256 özeti çıkarılır |
 | **Güncel Notlar** | Telefonda MIUI yedekleme ekranını açar, yeni not yedeğini otomatik algılar ve notları `notlar.txt` / `notlar.json` olarak kaydeder |
-| **Mevcut Not Yedeği** | Telefondaki en son MIUI not yedeğini (`Notlar(com.miui.notes).bak`) çeker ve çözer |
+| **Mevcut Not Yedeği** | Telefondaki en son MIUI not yedeğini (`Notlar(com.miui.notes).bak`) çeker ve çözer. Yedek ZIP içindeyse **yalnızca not dosyası** çıkarılır; GB'larca büyüklükteki yedeğin tamamı indirilmez |
 | **adb backup (tam)** | Klasik `.ab` yedeği; telefonda onay gerekir |
 | **Paket Yedeği** | Tek bir uygulamanın `.ab` yedeği |
 | **Oxygen ZIP Üret** | Daha önce çekilmiş bir WhatsApp klasöründen hesap başına ZIP oluşturur |
@@ -84,6 +85,24 @@ Ek olarak:
 - **IMEI:** Bağlı cihazın IMEI numaraları (çift SIM'de ikisi de) root olmadan okunur ve her yedeğin cihaz bilgisine yazılır. Önce telefonun abone bilgisi servisi denenir; olmazsa `*#06#` ekranı açılıp ekrandaki metin okunur. Yalnızca 15 haneli ve Luhn denetimini geçen değerler kabul edilir.
 - **Uygulama simgeleri ve adları:** Yüklü uygulamaların kendi simgeleri ve (varsa Türkçe) görünen adları APK'nın tamamı çekilmeden, telefondaki `unzip` ile yalnızca kaynak tablosu ve simge dosyaları okunarak alınır. Klasik, uyarlanabilir (adaptive) ve vektör simgeler desteklenir; inceleme ekranında ve portable raporda gösterilir.
 - **Dokunulmayan orijinal kopya:** Çekilen klasörler hiç değiştirilmez. Oxygen için gereken düzenleme yalnızca ZIP'in içinde yapılır.
+
+## MIUI yedeği (MiBackup)
+
+Xiaomi / Redmi / POCO telefonların kendi yedekleme uygulamasıyla alınmış yedekler **MIUI Yedeği (MiBackup)**
+yöntemiyle bulunur ve çekilir. Yedeğin yeri ve biçimi sürüme göre değişir; program ikisini de tanır:
+
+| MIUI / HyperOS sürümü | Telefondaki biçim |
+|---|---|
+| Yeni (HyperOS) | `/sdcard/MIUI/backup/AllBackup/<tarih>.zip` — tüm `.bak` dosyaları tek bir ZIP içinde |
+| Eski | `/sdcard/MIUI/backup/AllBackup/<tarih>/Notlar(com.miui.notes).bak` — tarih adlı klasörde ayrı dosyalar |
+
+Dahili bellek ve takılı SD kart taranır; bulunan her yedeğin **içindeki dosyalar listelenir** (hangi uygulamanın
+yedeği, kaç bayt). **Mevcut Not Yedeği** yöntemi de bu listeyi kullanır: not yedeği bir ZIP'in içindeyse
+GB'larca büyüklükteki yedeğin tamamı indirilmez, telefonun kendi `unzip`'iyle **yalnızca not dosyası** çıkarılır.
+
+<p align="center">
+  <img src="docs/yontem_mibackup.png" width="820" alt="MIUI Yedeği (MiBackup) yöntem sayfası">
+</p>
 
 ## Android Agent'ın çıkardığı veriler
 
@@ -254,6 +273,7 @@ python ambar.py agent                  # Ambar Agent: rehber, takvim, MMS ekleri
 python ambar.py agent --dosyalar       # ajanla kayıtlar + telefondaki tüm dosyalar (telefonda onay gerekir)
 python ambar.py whatsapp               # com.whatsapp klasörünü bul, çek, Oxygen ZIP üret
 python ambar.py whatsapp --kaynak /sdcard/Yedek/com.whatsapp
+python ambar.py mibackup               # telefondaki MIUI (MiBackup) yedeklerini bul ve çek
 python ambar.py notlar --yeni          # telefonda güncel not yedeği aldır, sonra çek
 python ambar.py notlar                 # mevcut son not yedeğini çek
 python ambar.py notlar --dosya "Notlar(com.miui.notes).bak"
@@ -285,6 +305,10 @@ yedekler/
 │   ├── agent/ham/                ham sağlayıcı satırları, ayarlar ve dosya listesi
 │   ├── sdcard/                   --dosyalar ile: dahili belleğin tamamı
 │   └── cekilemeyenler.txt
+├── <model>_mibackup_<tarih>/
+│   ├── mibackup/<tarih>.zip      telefondaki yedeğin birebir kopyası
+│   ├── mibackup_icerik.json      her yedeğin içindeki dosyalar (ad, boyut)
+│   └── SHA256.txt
 └── notlar_<tarih>/
     ├── notlar.txt
     ├── notlar.json
@@ -300,7 +324,8 @@ WhatsApp'ta birden fazla hesap varsa ek hesabın verileri `WhatsApp/accounts/<id
 - **`adb backup`** Android 12 ve sonrasında çoğu uygulamanın verisini içermez. WhatsApp ise bu yöntemle yedeklenmeye hiçbir sürümde izin vermez. WhatsApp için klasör yedeğini kullanın.
 - **`Android/data` ve `Android/obb`** Android 11 ve sonrasında korunur; root olmadan içerikleri alınamaz.
 - **WhatsApp mesaj yedekleri** (`.crypt14` / `.crypt15`) şifrelidir. İnceleme programı 64 haneli anahtar veya anahtar dosyasıyla çözer; uçtan uca yedekte anahtar yerine **parola** seçildiyse yedek WhatsApp sunucusu olmadan çözülemez.
-- **Not yedekleri** MIUI / HyperOS yerel yedekleme biçimine göre çözülür. Başka marka not uygulamaları desteklenmez.
+- **Not yedekleri** MIUI / HyperOS yerel yedekleme biçimine göre çözülür. Başka marka not uygulamaları desteklenmez. Yedek `MIUI BACKUP` sarmalı içindeki `ANDROID BACKUP` akışıdır; Notlar uygulaması boş yedeklenmişse program "yedekte not metni yok" diyerek kaç kayıt gördüğünü bildirir.
+- **MiBackup yedekleri** telefonda parola konarak alındıysa şifrelidir; dosya alınır ama içeriği çözülemez.
 - Şifreli `.ab` ve MIUI yedekleri çözülmez; yedeği alırken şifre koymayın.
 - **SIM bilgisi (telefondan):** Android 14 ve sonrası `dumpsys` çıktısında ICCID, IMSI ve numarayı maskeler. **Android Agent** bu alanları uygulama izniyle okur: **numara, operatör, ülke ve görünen ad maskesiz** gelir, Android 9 ve öncesinde ICCID ile IMSI de alınır. Android 10 ve sonrasında ICCID/IMSI/IMEI yalnızca ayrıcalıklı uygulamalara açık olduğu için bunlar maskeli kalır; tam değerler için kartı kart okuyucuyla (UICC) okuyun. SIM kart imajında rehber, SMS ve konum dosyaları için kartın PIN'i gerekir (PIN kapalıysa gerekmez). eSIM okunamaz.
 

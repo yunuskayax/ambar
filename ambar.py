@@ -23,8 +23,10 @@ import argparse
 import datetime
 import os
 import shutil
+import re
 import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -33,7 +35,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.2.0"
+SURUM = "2.3.0"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -1024,6 +1026,115 @@ def ab_to_tar(ab_dosya: Path, tar_dosya: Path | None = None):
 
 # ----------------------------------------------------------------- 4) MIUI Notlar
 MIUI_YEDEK_KOK = "/sdcard/MIUI/backup/AllBackup"
+# MiBackup sürüme göre iki biçimde yazar:
+#   eski : <kök>/<tarih>/Notlar(com.miui.notes).bak
+#   yeni : <kök>/<tarih>.zip  (HyperOS; .bak dosyaları zip'in içinde)
+MIUI_YEDEK_KOKLERI = ["/sdcard/MIUI/backup/AllBackup", "/sdcard/MIUI/backup/Transfer",
+                      "/sdcard/MIUI/backup", "/sdcard/backup/AllBackup", "/sdcard/backup"]
+
+
+def depolama_kokleri() -> list[str]:
+    """Dahili bellek ve takılı SD kart kökleri."""
+    kokler = ["/sdcard"]
+    for s in (adb("shell", "ls -d /storage/*/ 2>/dev/null").stdout or "").splitlines():
+        s = s.strip().rstrip("/")
+        if s and s.rsplit("/", 1)[-1] not in ("emulated", "self") and s not in kokler:
+            kokler.append(s)
+    return kokler
+
+
+def _zip_icerigi(uzak_zip: str) -> list[dict]:
+    """Telefondaki zip'in içindekiler (zip indirilmeden, cihazın kendi unzip'iyle listelenir)."""
+    r = adb("shell", f"unzip -l {_q(uzak_zip)} 2>/dev/null")
+    icerik = []
+    for satir in (r.stdout or "").splitlines():
+        m = re.match(r"\s*(\d+)\s+\d{2,4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+?)\s*$", satir)
+        if m and not m.group(2).endswith("/"):
+            icerik.append({"ad": m.group(2), "boyut": int(m.group(1))})
+    return icerik
+
+
+def miui_yedekleri(derin=False) -> list[dict]:
+    """
+    Telefondaki MIUI / HyperOS (MiBackup) yedeklerini bulur.
+
+    Her öğe: {"yol", "bicim" ("zip"/"klasor"), "boyut", "tarih", "dosyalar": [{"ad","boyut"}]}
+    derin=True ise bilinen klasörler dışında da (find ile) aranır.
+    """
+    bulunan, gorulen = [], set()
+
+    def ekle(yol, bicim, boyut, tarih, dosyalar):
+        if yol not in gorulen:
+            gorulen.add(yol)
+            bulunan.append({"yol": yol, "bicim": bicim, "boyut": boyut, "tarih": tarih, "dosyalar": dosyalar})
+
+    kokler = list(MIUI_YEDEK_KOKLERI)
+    for d in depolama_kokleri():
+        if d != "/sdcard":
+            kokler += [f"{d}/MIUI/backup/AllBackup", f"{d}/MIUI/backup", f"{d}/backup/AllBackup"]
+    # 1) zip biçimi: <kök>/*.zip
+    for kok in kokler:
+        r = adb("shell", f"stat -c '%s|%Y|%n' {kok}/*.zip 2>/dev/null")
+        for satir in (r.stdout or "").splitlines():
+            parca = satir.strip().split("|", 2)
+            if len(parca) == 3 and parca[0].isdigit() and parca[2].endswith(".zip"):
+                ekle(parca[2], "zip", int(parca[0]), int(parca[1]), None)
+    # 2) klasör biçimi: <kök>/<tarih>/*.bak
+    for kok in kokler:
+        r = adb("shell", f"stat -c '%s|%Y|%n' {kok}/*/*.bak 2>/dev/null")
+        klasor = {}
+        for satir in (r.stdout or "").splitlines():
+            parca = satir.strip().split("|", 2)
+            if len(parca) == 3 and parca[0].isdigit() and parca[2].endswith(".bak"):
+                ust = parca[2].rsplit("/", 1)[0]
+                k = klasor.setdefault(ust, {"boyut": 0, "tarih": 0, "dosyalar": []})
+                k["boyut"] += int(parca[0])
+                k["tarih"] = max(k["tarih"], int(parca[1]))
+                k["dosyalar"].append({"ad": parca[2].rsplit("/", 1)[-1], "boyut": int(parca[0])})
+        for yol, k in klasor.items():
+            ekle(yol, "klasor", k["boyut"], k["tarih"], k["dosyalar"])
+    # 3) hiçbir şey yoksa (ya da istenirse) tüm depolamada ara
+    if derin or not bulunan:
+        for d in depolama_kokleri():
+            r = adb("shell", f"find {_q(d)} -maxdepth 6 \\( -iname '*.bak' -o -iname '*_*.zip' \\) "
+                             f"-path '*ackup*' 2>/dev/null | head -200")
+            for yol in (r.stdout or "").splitlines():
+                yol = yol.strip()
+                if not yol:
+                    continue
+                if yol.lower().endswith(".zip"):
+                    bs = adb("shell", f"stat -c '%s|%Y' {_q(yol)} 2>/dev/null").stdout.strip().split("|")
+                    ekle(yol, "zip", int(bs[0]) if bs and bs[0].isdigit() else 0,
+                         int(bs[1]) if len(bs) > 1 and bs[1].isdigit() else 0, None)
+                elif yol.lower().endswith(".bak"):
+                    ust = yol.rsplit("/", 1)[0]
+                    if ust not in gorulen:
+                        ekle(ust, "klasor", 0, 0, None)
+    for y in bulunan:                       # zip içerikleri gerektiğinde okunur
+        if y["bicim"] == "zip" and y["dosyalar"] is None:
+            y["dosyalar"] = _zip_icerigi(y["yol"])
+    bulunan.sort(key=lambda y: y["tarih"], reverse=True)
+    return bulunan
+
+
+def miui_yedek_dosyasi(yedek: dict, desen: str) -> tuple[str, bytes] | tuple[None, None]:
+    """
+    Yedeğin içindeki tek bir dosyayı getirir (zip ise yalnızca o öğe çıkarılır, zip indirilmez).
+    desen: dosya adında aranan metin (ör. 'com.miui.notes'). (ad, içerik) döndürür.
+    """
+    for d in yedek.get("dosyalar") or []:
+        if desen in d["ad"]:
+            if yedek["bicim"] == "klasor":
+                yerel = Path(tempfile.gettempdir()) / d["ad"]
+                adb("pull", "-a", f"{yedek['yol']}/{d['ad']}", str(yerel), kontrol=True)
+                veri = yerel.read_bytes()
+                yerel.unlink(missing_ok=True)
+                return d["ad"], veri
+            r = subprocess.run([ADB or adb_bul(), "exec-out", f"unzip -p {_q(yedek['yol'])} {_q(d['ad'])}"],
+                               capture_output=True, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+            if r.stdout:
+                return d["ad"], r.stdout
+    return None, None
 
 
 def _pb_varint(b, i):
@@ -1097,6 +1208,7 @@ def miui_notlari_coz(bak_yolu: Path):
     import io
     import tarfile
 
+    kayit_sayaci = [0]
     veri = bak_yolu.read_bytes()
     i = veri.find(b"ANDROID BACKUP")
     if i < 0:
@@ -1120,6 +1232,8 @@ def miui_notlari_coz(bak_yolu: Path):
                 for alan, tip, v in mesaj:
                     d.setdefault((alan, tip), []).append(v)
                 ozet = d.get((8, 2), [b""])[0]
+                if (5, 0) in d and (6, 0) in d:
+                    kayit_sayaci[0] += 1                 # zaman damgalı kayıt: not ya da klasör/üstveri
                 if (5, 0) in d and (6, 0) in d and ozet.lstrip().startswith(b"<"):
                     icerik = []
                     for veri_b in d.get((9, 2), []):
@@ -1147,6 +1261,10 @@ def miui_notlari_coz(bak_yolu: Path):
             kok = _pb_dene(ham)
             if kok:
                 gez(kok)
+    if not notlar:
+        print(f"    Yedekte not metni yok (zaman damgalı {kayit_sayaci[0]} kayıt görüldü; "
+              f"Notlar uygulaması boşsa bu beklenen durumdur)." if kayit_sayaci[0] else
+              "    Yedekte hiç not kaydı yok (Notlar uygulaması boş yedeklenmiş).")
     notlar.sort(key=lambda n: n["_sira"], reverse=True)
     return notlar
 
@@ -1163,14 +1281,19 @@ def notlari_yaz(notlar, cikti: Path):
                   ensure_ascii=False, indent=2)
 
 
+def not_yedekleri() -> list[dict]:
+    """İçinde Xiaomi Notlar yedeği bulunan MiBackup yedekleri (zip veya klasör), en yenisi başta."""
+    return [y for y in miui_yedekleri()
+            if any("com.miui.notes" in d["ad"] for d in (y.get("dosyalar") or []))]
+
+
 def _not_yedekleri():
-    """Telefondaki not yedeklerini {yol: boyut} olarak döndürür."""
-    r = adb("shell", f"stat -c '%s|%n' {MIUI_YEDEK_KOK}/*/*com.miui.notes*.bak 2>/dev/null")
+    """Not yedeklerini {kimlik: boyut} olarak döndürür (yeni yedek beklemek için)."""
     sonuc = {}
-    for s in r.stdout.splitlines():
-        boyut, _, yol = s.strip().partition("|")
-        if yol.endswith(".bak") and boyut.isdigit():
-            sonuc[yol] = int(boyut)
+    for y in not_yedekleri():
+        for d in y.get("dosyalar") or []:
+            if "com.miui.notes" in d["ad"]:
+                sonuc[f"{y['yol']}|{d['ad']}"] = d["boyut"]
     return sonuc
 
 
@@ -1197,9 +1320,9 @@ def yeni_not_yedegi_bekle(sure_sn=900):
             sabit = sabit + 1 if yeni == son_boyut else 0
             son_boyut = yeni
             if sabit >= 2:
-                yol = sorted(yeni)[-1]
-                print(f"Yeni yedek oluştu: {yol} ({boyut_yaz(yeni[yol])})")
-                return yol
+                kimlik = sorted(yeni)[-1]
+                print(f"Yeni yedek oluştu: {kimlik.replace('|', ' > ')} ({boyut_yaz(yeni[kimlik])})")
+                return kimlik.split("|", 1)[0]
     sys.exit("HATA: Süre doldu, yeni not yedeği oluşmadı.")
 
 
@@ -1216,18 +1339,29 @@ def notlari_cek(hedef: Path, yerel_bak: Path | None = None, yeni: bool = False):
         bak = yerel_bak
     else:
         if yeni:
-            bulunan = [yeni_not_yedegi_bekle()]
+            aranan = yeni_not_yedegi_bekle()
+            bulunan = [y for y in not_yedekleri() if y["yol"] == aranan] or not_yedekleri()
         else:
-            r = adb("shell", f"ls -t {MIUI_YEDEK_KOK}/*/*com.miui.notes*.bak 2>/dev/null")
-            bulunan = [s.strip() for s in r.stdout.splitlines() if s.strip().endswith(".bak")]
+            bulunan = not_yedekleri()
         if not bulunan:
-            sys.exit("HATA: Telefonda MIUI not yedeği yok.\n"
+            tumu = miui_yedekleri()
+            ek = ""
+            if tumu:
+                ek = ("\nTelefonda bulunan MiBackup yedekleri (not içermiyor):\n"
+                      + "\n".join(f"  {y['yol']}  ({boyut_yaz(y['boyut'])}, {len(y['dosyalar'] or [])} dosya)"
+                                 for y in tumu[:8]))
+            sys.exit("HATA: Telefonda Xiaomi Notlar yedeği bulunamadı." + ek + "\n"
                      "Telefonda: Ayarlar > Ek ayarlar (veya Telefon hakkında) > Yedekle ve geri yükle >\n"
                      "Mobil cihaz > Yedekle -> sadece 'Notlar'ı seçip yedek alın, sonra tekrar çalıştırın.")
-        uzak = bulunan[0]
-        print(f"En yeni not yedeği: {uzak}")
-        bak = oturum / Path(uzak).name
-        adb("pull", "-a", uzak, str(bak), kontrol=True)
+        y = bulunan[0]
+        print(f"En yeni not yedeği: {y['yol']} ({y['bicim']}, {boyut_yaz(y['boyut'])})")
+        ad, veri = miui_yedek_dosyasi(y, "com.miui.notes")
+        if not veri:
+            sys.exit(f"HATA: Not yedeği okunamadı: {y['yol']}")
+        bak = oturum / ad
+        bak.write_bytes(veri)
+        print(f"    {ad} ({boyut_yaz(len(veri))}) alındı"
+              + (" (zip içinden, yedeğin tamamı indirilmeden)" if y["bicim"] == "zip" else ""))
     notlar = miui_notlari_coz(bak)
     notlari_yaz(notlar, oturum / "notlar")
     manifest_yaz(oturum, "notlar", {"not_sayisi": len(notlar)}, baslangic=bas)
@@ -1236,6 +1370,53 @@ def notlari_cek(hedef: Path, yerel_bak: Path | None = None, yeni: bool = False):
     for n, k in enumerate(notlar, 1):
         print(f"  {n}) son değişiklik {k['degistirme']}  ({len(k['metin'])} karakter)")
     print(f"\nKaydedildi: {oturum / 'notlar.txt'}  ve  notlar.json")
+    return oturum
+
+
+def mibackup_cek(hedef: Path, secici=None):
+    """
+    Telefondaki MIUI / HyperOS (MiBackup) yedeklerini bilgisayara çeker.
+
+    Yeni biçimdeki yedekler tek bir .zip, eskiler klasördür; ikisi de olduğu gibi kopyalanır,
+    içindekiler listelenir ve SHA-256 özeti çıkarılır. Telefondaki yedek değiştirilmez.
+    """
+    import json
+    bas = simdi()
+    model = cihaz_kontrol()
+    print(">>> MiBackup yedekleri aranıyor...")
+    yedekler = miui_yedekleri()
+    if not yedekler:
+        sys.exit("HATA: Telefonda MIUI (MiBackup) yedeği bulunamadı.\n"
+                 "Telefonda: Ayarlar > Ek ayarlar > Yedekle ve geri yükle > Mobil cihaz > Yedekle")
+    print(f"    {len(yedekler)} yedek bulundu:")
+    for i, y in enumerate(yedekler, 1):
+        t = datetime.datetime.fromtimestamp(y["tarih"]).strftime("%d.%m.%Y %H:%M") if y["tarih"] else "?"
+        print(f"      {i}) {y['yol']}  ({y['bicim']}, {boyut_yaz(y['boyut'])}, {t}, "
+              f"{len(y['dosyalar'] or [])} öğe)")
+    if secici:
+        etiket = {f"{Path(y['yol']).name}  ({boyut_yaz(y['boyut'])}, {len(y['dosyalar'] or [])} öğe)": y
+                  for y in yedekler}
+        secilen = secici(list(etiket))
+        if not secilen:
+            print("İptal edildi.")
+            return None
+        yedekler = [etiket[x] for x in secilen if x in etiket]
+    oturum = hedef / f"{guvenli_ad(model)}_mibackup_{zaman_damgasi()}"
+    (oturum / "mibackup").mkdir(parents=True, exist_ok=True)
+    liste = []
+    for y in yedekler:
+        ad = Path(y["yol"]).name
+        hedef_yol = oturum / "mibackup" / ad
+        print(f">>> Çekiliyor: {y['yol']} ({boyut_yaz(y['boyut'])})")
+        izlemeli(lambda: adb("pull", "-a", y["yol"], str(hedef_yol), kontrol=True),
+                 oturum / "mibackup", y["boyut"] or None, f"MiBackup {ad}")
+        liste.append({"yol": y["yol"], "bicim": y["bicim"], "boyut": y["boyut"],
+                      "tarih": y["tarih"], "dosyalar": y["dosyalar"]})
+    (oturum / "mibackup_icerik.json").write_text(json.dumps(liste, ensure_ascii=False, indent=1), encoding="utf-8")
+    manifest_yaz(oturum, "mibackup", {"yedek_sayisi": len(liste)}, baslangic=bas)
+    manifest_bitir(oturum)
+    sha_listesi(oturum)
+    print(f"\nTAMAM: {oturum}")
     return oturum
 
 
@@ -1320,6 +1501,7 @@ def main():
     t.add_argument("--cikti", type=Path)
 
     alt.add_parser("kayitlar", help="Çağrı kaydı, SMS ve MMS'i al")
+    alt.add_parser("mibackup", help="Telefondaki MIUI (MiBackup) yedeklerini bul ve çek")
     g = alt.add_parser("agent", help="Ambar Agent ile çıkarma (rehber, takvim, MMS ekleri, uygulamalar)")
     g.add_argument("--dosyalar", action="store_true",
                    help="Telefondaki tüm dosyaları da çek (Android 11+: telefonda izin onayı gerekir)")
@@ -1365,6 +1547,8 @@ def main():
         notlari_cek(a.hedef, yeni=a.yeni)
     elif a.komut == "kayitlar":
         kayitlar_cek(a.hedef)
+    elif a.komut == "mibackup":
+        mibackup_cek(a.hedef)
     elif a.komut == "agent":
         import ambar_agent
         ambar_agent.agent_cek(a.hedef, dosyalar=a.dosyalar)

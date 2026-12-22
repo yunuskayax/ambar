@@ -117,6 +117,8 @@ class Uygulama(tk.Tk):
                      "E875", "#ea580c", None),
             "sim": ("SIM Bilgisi (telefondan)", "Takılı ve daha önce takılmış SIM kartların kaydı",
                     "E870", "#0891b2", None),
+            "mibackup": ("MIUI Yedeği (MiBackup)", "Telefondaki MiBackup yedeklerini bulur ve çeker",
+                         "E8F1", "#d97706", None),
             "notlar_yeni": ("Güncel Notlar", "Telefonda not yedeği aldırıp metne çevirir",
                             "E70B", "#eab308", None),
             "notlar": ("Mevcut Not Yedeği", "Telefondaki son MIUI not yedeğini çeker ve çözer",
@@ -132,7 +134,8 @@ class Uygulama(tk.Tk):
             "klasor": ("Kayıt Klasörü", "Alınan yedeklerin bulunduğu klasörü açar",
                        "E838", "#0d9488", lambda: self._klasor_ac(self.hedef.get())),
         }
-        self.YONTEMLER = ["komple", "agent", "whatsapp", "kayitlar", "uicc", "sim", "notlar_yeni", "notlar", "ab", "paket"]
+        self.YONTEMLER = ["komple", "agent", "whatsapp", "kayitlar", "uicc", "sim", "mibackup",
+                          "notlar_yeni", "notlar", "ab", "paket"]
         self.ARACLAR = ["incele", "oxygen", "ab2tar", "klasor"]
         # Yöntem kartı tıklanınca açıklama sayfası açılır (Oxygen düzeni); iş oradaki eylem kartıyla başlar
         for a in self.YONTEMLER:
@@ -690,6 +693,24 @@ class Uygulama(tk.Tk):
                     ("Ambar Agent'ı telefondan kaldırın", "Önceki bir işlemden kalan ajan uygulamasını siler", "E74D",
                      lambda h: print("Ambar Agent " + ("kaldırıldı." if "Success" in (core.adb("uninstall", "com.ambar.agent").stdout or "")
                                                        else "telefonda kurulu değil."))) ])
+        if a == "mibackup":
+            def secici(liste):
+                return self.ana_threadde(lambda: SecimPenceresi(self, liste).sonuc)
+            return dict(
+                giris="Bu yöntem, telefonun kendi yedekleme uygulamasının (MiBackup) oluşturduğu yedekleri "
+                      "bulup bilgisayara çıkarmak için tasarlanmıştır.",
+                maddeler=["Xiaomi / Redmi / POCO cihazlarda Ayarlar > Ek ayarlar > Yedekle ve geri yükle > "
+                          "Mobil cihaz yolundan alınan yedekler aranır.",
+                          "Yeni sürümler (HyperOS) yedeği tek bir .zip dosyası olarak, eski sürümler tarih adlı "
+                          "klasör içinde .bak dosyaları olarak yazar; ikisi de bulunur.",
+                          "Dahili bellek ve takılı SD kart taranır; bulunan yedeklerin içindekiler listelenir.",
+                          "Birden fazla yedek varsa hangilerinin çekileceği sorulur. Yedekler büyük olabilir "
+                          "(birkaç GB); hedef sürücüde yeterli alan olduğundan emin olun.",
+                          "Yedek şifreliyse (telefonda parola konduysa) içeriği çözülemez; dosya yine de alınır.",
+                          "Telefondaki yedek değiştirilmez, yalnızca kopyalanır ve SHA-256 özeti çıkarılır."],
+                telefon=True, eylemler=[
+                    ("MiBackup yedeklerini çıkart", "Bulunan yedeklerin bilgisayara kopyalanması", "E8F1",
+                     lambda h: core.mibackup_cek(h, secici=secici))])
         if a == "whatsapp":
             def secici(liste):
                 return self.ana_threadde(lambda: SecimPenceresi(self, liste).sonuc)
