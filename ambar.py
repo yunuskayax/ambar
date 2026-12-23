@@ -36,7 +36,7 @@ import time
 
 UYGULAMA_ADI = "Ambar"
 ALT_BASLIK = "Android Veri Alma Aracı"
-SURUM = "2.10.2"
+SURUM = "2.11.0"
 YAPIMCI = "Yunus Kaya"
 WEB = "https://yunuskaya.com.tr"
 GITHUB = "https://github.com/yunuskayax/ambar"
@@ -1251,6 +1251,47 @@ def _ms_tarih(ms):
         return "?"
 
 
+def _yerel_notlar(kok):
+    """Yedeğin ikinci bloğu (kök alan 8): buluta gönderilmemiş yerel notlar ve görev listeleri.
+
+    Kayıt alanları: 1=kimlik, 2=içerik (düz metin ya da görev listesi JSON'u),
+    8=zaman (ms), 12=tür bayrağı, 13=düz metin özeti. Buluta eşitlenmiş notlarda
+    birinci blok (kök alan 6) yalnızca kimlik taşır; metin bu blokta durur.
+    """
+    import json as _json
+
+    cikti = []
+    for alan, tip, v in kok:
+        if alan != 8 or tip != 2:
+            continue
+        for a, t, kv in (_pb_dene(v) or []):
+            if a != 2 or t != 2:
+                continue
+            d = {}
+            for fa, ft, fv in (_pb_dene(kv) or []):
+                d.setdefault((fa, ft), []).append(fv)
+            ham = d.get((2, 2), [b""])[0]
+            ozet = _not_metni(d.get((13, 2), [b""])[0])
+            if ham.lstrip().startswith(b"{"):                      # görev listesi
+                try:
+                    j = _json.loads(ham.decode("utf-8", "replace"))
+                    baslik = (j.get("title") or "").strip()
+                    maddeler = [("[x] " if m.get("isFinish") else "[ ] ") + str(m.get("content") or "")
+                                for m in (j.get("subTodoEntities") or [])]
+                except (ValueError, AttributeError, TypeError):
+                    baslik, maddeler = "", []
+                satirlar = ([baslik] if baslik else []) + maddeler
+                metin = "\n".join(satirlar) if maddeler else (baslik or ozet)
+            else:
+                metin = _not_metni(ham) or ozet
+            if not metin.strip():
+                continue
+            ms = next((x for x in d.get((8, 0), []) if x), 0)
+            cikti.append({"olusturma": _ms_tarih(ms), "degistirme": _ms_tarih(ms),
+                          "_sira": ms, "metin": metin})
+    return cikti
+
+
 def miui_notlari_coz(bak_yolu: Path):
     """MIUI 'Notlar(com.miui.notes).bak' dosyasından notları çıkarır."""
     import io
@@ -1309,6 +1350,12 @@ def miui_notlari_coz(bak_yolu: Path):
             kok = _pb_dene(ham)
             if kok:
                 gez(kok)
+                for n_ in _yerel_notlar(kok):            # ikinci blok: yerel notlar
+                    anahtar = (n_["_sira"], n_["metin"])
+                    if anahtar not in gorulen:
+                        gorulen.add(anahtar)
+                        notlar.append(n_)
+                        kayit_sayaci[0] += 1
     if not notlar:
         print(f"    Yedekte not metni yok (zaman damgalı {kayit_sayaci[0]} kayıt görüldü; "
               f"Notlar uygulaması boşsa bu beklenen durumdur)." if kayit_sayaci[0] else

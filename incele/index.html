@@ -337,6 +337,34 @@ td.yildiz{width:26px;color:var(--turuncu);text-align:center;padding-right:0}
 .wa-medya-yok{color:#667781;font-size:12px}.wa-medya-yok span{font-size:11px}
 .metin-on{text-align:left;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto;background:#fff;border:1px solid var(--kenar2);padding:8px;font:12px Consolas,monospace;margin:0}
 .onizleme iframe{width:100%;height:420px;border:1px solid var(--kenar2)}
+.vt-duzen{display:grid;grid-template-columns:272px 1fr;height:calc(100vh - 34px);min-height:0}
+.vt-liste{border-right:1px solid var(--kenar2);display:flex;flex-direction:column;min-height:0;background:#fbfcfe}
+.vt-liste-ust{padding:10px;border-bottom:1px solid var(--kenar2)}
+#vt-tablolar{overflow:auto;flex:1}
+.vt-oge{padding:7px 10px;border-bottom:1px solid #eef2f7;cursor:pointer;display:flex;gap:8px;align-items:baseline}
+.vt-oge:hover{background:#eef4ff}
+.vt-oge.secili{background:#e2ecff}
+.vt-oge.bos{opacity:.5}
+.vt-oge b{font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.vt-oge i{font-style:normal;font-size:11px;color:var(--soluk)}
+.vt-veri{display:flex;flex-direction:column;min-height:0}
+.vt-veri-ust{padding:8px 12px;border-bottom:1px solid var(--kenar2);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.vt-icerik{overflow:auto;flex:1}
+.vt-icerik table{border-collapse:collapse;font-size:12px;width:max-content;min-width:100%}
+.vt-icerik th{position:sticky;top:0;background:#f2f6fc;border-bottom:1px solid var(--kenar2);padding:6px 9px;
+  text-align:left;white-space:nowrap;cursor:pointer;z-index:1}
+.vt-icerik th span{color:var(--soluk);font-weight:400}
+.vt-icerik td{border-bottom:1px solid #eef2f7;padding:5px 9px;max-width:380px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;vertical-align:top}
+.vt-icerik tr:hover td{background:#f6f9ff}
+.vt-icerik tr.secili td{background:#e2ecff}
+.vt-bos{color:var(--soluk);font-style:italic}
+.vt-blob{background:#eef2f7;border-radius:3px;padding:1px 5px;font-size:11px;color:#425268}
+.vt-ipucu{display:block;font-size:10.5px;color:var(--soluk)}
+.vt-satir{border-top:1px solid var(--kenar2);background:#fbfcfe;max-height:38%;overflow:auto;padding:10px 12px}
+.vt-satir dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0;font-size:12px}
+.vt-satir dt{font-weight:600;color:#425268;white-space:nowrap}
+.vt-satir dd{margin:0;word-break:break-word;white-space:pre-wrap}
 @media (max-width:900px){.sih-iki,.sih-satir{grid-template-columns:1fr}.sih-nav{width:64px}.sih-nav span{display:none}}
 </style>
 </head>
@@ -449,7 +477,7 @@ function ciz() {
   if (!s) return;
   ({ev: anaSayfa, cihaz: cihazSayfasi, bolum: bolumSayfasi, galeri: galeriSayfasi, zaman: zamanSayfasi,
     istatistik: istatistikSayfasi, ara: aramaSayfasi, etiketler: etiketSayfasi, whatsapp: whatsappSayfasi, wasohbet: waSohbetSayfasi,
-    rapor: raporSayfasi})[s.tur](ana, s);
+    rapor: raporSayfasi, vt: vtSayfasi})[s.tur](ana, s);
 }
 const yukleniyor = (m = "Yükleniyor...") => `<div class="yukleniyor"><div class="donen"></div><div id="yuk-m">${esc(m)}</div></div>`;
 
@@ -551,6 +579,7 @@ function adrestenAc() {
   if (h.get("p")) aktifSekme().panel = h.get("p");
   if (h.get("b")) bolumAc(c, h.get("b"));
   if (h.get("wa")) uygulamaAc(c, {paket: h.get("wa")});
+  if (h.get("vt")) vtAc(c, h.get("k") || "", h.get("vt"), h.get("vt").split("/").pop());
 }
 async function yenileCihazlar() { await api("/api/cihazlar?yenile=1"); ciz(); }
 function cihazAc(cid) {
@@ -576,6 +605,7 @@ async function cihazSayfasi(ana, s) {
     ["uygulamalar", "Uygulamalar", "uygulama", n.uygulamalar],
     ["cagrilar", "Çağrılar", "cagri", n.cagrilar],
     ["dosyalar", "Dosyalar", "dosya", n.dosyalar],
+    ...(n.veritabanlari ? [["veritabanlari", "Veritabanları", "cip", n.veritabanlari]] : []),
     ["hesaplar", "Hesaplar ve Şifreler", "anahtar", n.hesaplar],
     ["kisiler", "Kişiler", "kisi", n.kisiler],
     ["rehber", "Rehber", "kisi", n.rehber],
@@ -743,7 +773,8 @@ const BOLUM_AD = {uygulamalar: ["Uygulamalar", "uygulama"], cagrilar: ["Çağrı
   hesaplar: ["Hesaplar ve Şifreler", "anahtar"], kisiler: ["Kişiler", "kisi"], mesajlar: ["Mesajlar", "mesaj"], notlar: ["Notlar", "not"],
   sim_kartlari: ["SIM kartlar", "sim"], sim_rehberi: ["SIM rehberi", "kisi"], sim_dosyalari: ["SIM dosya sistemi", "cip"],
   rehber: ["Rehber", "kisi"], takvim: ["Takvim", "zaman"], tarayici: ["Tarayıcı", "kure"],
-  sozluk: ["Sözlük", "sozluk"], medya: ["Medya bilgisi", "medya"], wifi: ["Wi-Fi ağları", "wifi"]};
+  sozluk: ["Sözlük", "sozluk"], medya: ["Medya bilgisi", "medya"], wifi: ["Wi-Fi ağları", "wifi"],
+  veritabanlari: ["Veritabanları", "cip"]};
 function birlestirSayac() {
   const n = [...document.querySelectorAll(".birlestir-kutu")].filter(k => k.checked).length;
   const u = $("#birlestir-uygula"), y = $("#birlestir-sayi");
@@ -1086,6 +1117,113 @@ async function tabloYukle(s) {
     Sayfa ${j.sayfa} / ${sayfaSay} · ${sayi(j.toplam)} kayıt
     <button class="dugme" ${j.sayfa >= sayfaSay ? "disabled" : ""} onclick="sayfaGit(1)">Sonraki ›</button>`;
 }
+const VERITABANI = /\.(db|db3|sqlite|sqlite3|sqlitedb)$/i;
+
+// ======================================================================= veritabanı görüntüleyici
+function vtAc(cid, kid, yol, ad) {
+  const g = (D.cihazlar || []).find(x => x.id === cid) || {baslik: ""};
+  sekmeAc({anahtar: `vt-${cid}-${kid}-${yol}`, tur: "vt", cid, kid, yol, ad, baslik: `${ad} - ${g.baslik}`,
+    ikon: "cip", tablo: null, sayfa: 1, ara: "", sirala: "", yon: "", secili: null});
+}
+// SQLite'ta zaman damgaları saniye, milisaniye, mikrosaniye ya da 1601/2001 başlangıçlı olabilir
+function vtTarih(v) {
+  if (typeof v !== "number" || !v) return "";
+  for (const sn of [v, v / 1e3, v / 1e6, v / 1e6 - 11644473600, v + 978307200]) {
+    if (sn >= 9.467e8 && sn <= 4.1e9) return tarih(sn * 1000);
+  }
+  return "";
+}
+function vtHucre(v, tarihli) {
+  if (v === null || v === undefined) return `<span class="vt-bos">NULL</span>`;
+  if (typeof v === "object") return v.metin != null
+    ? `<span class="vt-blob">BLOB ${boyut(v._blob)}</span> ${esc(v.metin.slice(0, 200))}`
+    : `<span class="vt-blob">BLOB ${boyut(v._blob)}</span> <span class="soluk">${esc(v.hex)}…</span>`;
+  const t = tarihli ? vtTarih(v) : "";
+  return esc(String(v)) + (t ? `<span class="vt-ipucu">${t}</span>` : "");
+}
+async function vtSayfasi(ana, s) {
+  if (!s.bilgi) {
+    ana.innerHTML = yukleniyor("Veritabanı açılıyor...");
+    try { s.bilgi = await api("/api/db_tablolar?" + qs({cihaz: s.cid, c: s.kid, yol: s.yol})); }
+    catch (e) { ana.innerHTML = `<div class="sayfa"><div class="uyari">${esc(e.message)}</div></div>`; return; }
+    if (D.aktif !== s.anahtar) return;
+    const sirali = [...s.bilgi.tablolar].sort((x, y) => (y.satir || 0) - (x.satir || 0));
+    s.tablo = (sirali[0] || {}).ad || null;         // en dolu tablo ilk açılır
+  }
+  const b = s.bilgi, dolu = b.tablolar.filter(t => t.satir).length;
+  ana.innerHTML = `<div class="vt-duzen">
+    <div class="vt-liste">
+      <div class="vt-liste-ust">
+        <div class="ara-kutu" style="min-width:0">${ik("ara")}<input id="vt-tablo-ara" placeholder="Tablo ara"></div>
+        <div class="soluk" style="font-size:11.5px;margin-top:6px">${esc(b.ad)} · ${boyut(b.boyut)} ·
+          ${sayi(b.tablolar.length)} tablo (${sayi(dolu)} dolu)<br>
+          ${esc(b.bilgi.encoding || "")} · sayfa ${sayi(b.bilgi.page_size || 0)} B · günlük ${esc(b.bilgi.journal_mode || "")}
+          ${b.wal ? " · WAL okundu" : ""}<br>bütünlük: ${b.butunluk === "ok" ? "sağlam" : esc(String(b.butunluk).slice(0, 60))}</div>
+      </div>
+      <div id="vt-tablolar"></div>
+    </div>
+    <div class="vt-veri">
+      <div class="vt-veri-ust">
+        <b id="vt-baslik"></b>
+        <div class="ara-kutu" style="flex:1;min-width:140px">${ik("ara")}<input id="vt-ara" placeholder="Bu tabloda ara" value="${esc(s.ara)}"></div>
+        <span id="vt-sayfalama" class="soluk" style="font-size:12px"></span>
+        <button class="dugme" id="vt-csv">${ik("indir")} CSV</button>
+      </div>
+      <div class="vt-icerik" id="vt-icerik"></div>
+      <div class="vt-satir" id="vt-satir" style="display:none"></div>
+    </div></div>`;
+  const listeCiz = () => {
+    const f = ($("#vt-tablo-ara").value || "").toLocaleLowerCase("tr");
+    $("#vt-tablolar").innerHTML = b.tablolar.filter(t => !f || t.ad.toLocaleLowerCase("tr").includes(f)).map(t => `
+      <div class="vt-oge ${t.ad === s.tablo ? "secili" : ""} ${t.satir ? "" : "bos"}" data-ad="${esc(t.ad)}"
+        title="${esc(t.kolonlar.join(", "))}"><b>${esc(t.ad)}</b><i>${t.satir == null ? "?" : sayi(t.satir)}</i></div>`).join("")
+      || `<div class="bos-durum" style="padding:20px">Tablo yok</div>`;
+    document.querySelectorAll("#vt-tablolar .vt-oge").forEach(o => o.onclick = () => {
+      s.tablo = o.dataset.ad; s.sayfa = 1; s.sirala = ""; s.yon = ""; s.secili = null; listeCiz(); vtVeriYukle(s);
+    });
+  };
+  $("#vt-tablo-ara").oninput = listeCiz;
+  $("#vt-ara").oninput = e => { clearTimeout(s._z); const v = e.target.value; s._z = setTimeout(() => { s.ara = v; s.sayfa = 1; vtVeriYukle(s); }, 300); };
+  $("#vt-csv").onclick = () => { if (s.tablo) location.href = "/api/db_csv?" + qs({cihaz: s.cid, c: s.kid, yol: s.yol, tablo: s.tablo, ara: s.ara}); };
+  listeCiz();
+  vtVeriYukle(s);
+}
+async function vtVeriYukle(s) {
+  const ic = $("#vt-icerik");
+  if (!ic) return;
+  if (!s.tablo) { ic.innerHTML = `<div class="bos-durum">${ik("cip")}Soldan bir tablo seçin</div>`; return; }
+  ic.innerHTML = yukleniyor("Kayıtlar okunuyor...");
+  let j;
+  try { j = await api("/api/db_satirlar?" + qs({cihaz: s.cid, c: s.kid, yol: s.yol, tablo: s.tablo, sayfa: s.sayfa, ara: s.ara, sirala: s.sirala, yon: s.yon})); }
+  catch (e) { ic.innerHTML = `<div class="sayfa"><div class="uyari">${esc(e.message)}</div></div>`; return; }
+  if (D.aktif !== s.anahtar || s.tablo !== j.tablo) return;
+  s.veri = j;
+  $("#vt-baslik").textContent = j.tablo;
+  const sayfaSay = Math.max(1, Math.ceil(j.toplam / j.boyut));
+  $("#vt-sayfalama").innerHTML = `<button class="dugme" ${j.sayfa <= 1 ? "disabled" : ""} onclick="vtSayfaGit(-1)">‹</button>
+    ${j.sayfa} / ${sayfaSay} · ${sayi(j.toplam)} kayıt
+    <button class="dugme" ${j.sayfa >= sayfaSay ? "disabled" : ""} onclick="vtSayfaGit(1)">›</button>`;
+  if (!j.satirlar.length) { ic.innerHTML = `<div class="bos-durum">${ik("cip")}Kayıt yok</div>`; $("#vt-satir").style.display = "none"; return; }
+  ic.innerHTML = `<table><thead><tr>${j.kolonlar.map((k, i) => `<th data-ad="${esc(k.ad)}">${esc(k.ad)}
+      ${s.sirala === k.ad ? (s.yon === "desc" ? "▾" : "▴") : ""}${k.tarih ? ' <span>(tarih)</span>' : ""}</th>`).join("")}</tr></thead>
+    <tbody>${j.satirlar.map((r, n) => `<tr data-n="${n}">${r.map((v, i) => `<td>${vtHucre(v, j.kolonlar[i].tarih)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  ic.querySelectorAll("th").forEach(h => h.onclick = () => {
+    const ad = h.dataset.ad;
+    s.yon = s.sirala === ad && s.yon !== "desc" ? "desc" : "asc";
+    s.sirala = ad; s.sayfa = 1; vtVeriYukle(s);
+  });
+  ic.querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => vtSatirSec(s, +tr.dataset.n, tr));
+}
+function vtSayfaGit(d) { const s = aktifSekme(); s.sayfa += d; vtVeriYukle(s); $("#vt-icerik").scrollTop = 0; }
+function vtSatirSec(s, n, tr) {
+  const j = s.veri, r = j.satirlar[n];
+  document.querySelectorAll("#vt-icerik tr.secili").forEach(x => x.classList.remove("secili"));
+  tr && tr.classList.add("secili");
+  const p = $("#vt-satir");
+  p.style.display = "block";
+  p.innerHTML = `<dl>${j.kolonlar.map((k, i) => `<dt>${esc(k.ad)}</dt><dd>${vtHucre(r[i], k.tarih)}</dd>`).join("")}</dl>`;
+}
+
 function aktifSekme() { return D.sekmeler.find(x => x.anahtar === D.aktif); }
 function sirala(alan) { const s = aktifSekme(); s.yon = s.sirala === alan && s.yon !== "asc" ? "asc" : "desc"; s.sirala = alan; tabloYukle(s); }
 function sayfaGit(d) { const s = aktifSekme(); s.sayfa += d; tabloYukle(s); $("#tablo").scrollTop = 0; }
@@ -1124,6 +1262,8 @@ function satirSec(s, r, tr) {
         return `<dt>${esc(k.baslik)}</dt><dd>${esc(v)}</dd>`; }).join("")}</dl>
     ${s.ad === "kisiler" ? `<div class="etiket-alan"><button class="dugme" onclick="bolumAc('${s.cid}','cagrilar',{anahtar:'${r.id}'},' · ${esc(r.isim || r.numara)}')">${ik("cagri")} Çağrıları</button>
       <button class="dugme" onclick="bolumAc('${s.cid}','mesajlar',{anahtar:'${r.id}'},' · ${esc(r.isim || r.numara)}')">${ik("mesaj")} Mesajları</button></div>` : ""}
+    ${(s.ad === "dosyalar" || s.ad === "veritabanlari") && VERITABANI.test(r.ad || "") ? `<div class="etiket-alan">
+      <button class="dugme ana" onclick="vtAc('${s.cid}','${esc(r.cikarma)}',${esc(JSON.stringify(r.yol))},${esc(JSON.stringify(r.ad))})">${ik("cip")} Veritabanını aç</button></div>` : ""}
     ${s.ad === "mesajlar" ? `<div class="etiket-alan"><button class="dugme" onclick="gorusmedeAc(${esc(JSON.stringify(String(r.anahtar)))}, ${r.id})">${ik("mesaj")} Görüşmede göster</button></div>` : ""}
     <div class="etiket-alan">
       <textarea id="etiket-not" placeholder="Delil açıklaması (isteğe bağlı)"></textarea>

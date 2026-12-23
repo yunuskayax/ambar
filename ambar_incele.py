@@ -6,8 +6,10 @@ Ambar İnceleme - alınan yedekleri tarayıcıda incelemek için yerel sunucu.
 - Verileri SQLite dizinine alır (%LOCALAPPDATA%\\Ambar\\incele). Delil klasörlerine YAZILMAZ.
 - Arayüz: incele/index.html (tek sayfa uygulama), yalnızca 127.0.0.1 üzerinden sunulur.
 """
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -1146,6 +1148,192 @@ def kisiler_sorgusu():
     FROM k GROUP BY anahtar"""
 
 
+# ----------------------------------------------------------------- SQLite veritabanı görüntüleyici
+SQLITE_BASLIK = b"SQLite format 3\x00"
+DB_UZANTILAR = (".db", ".db3", ".sqlite", ".sqlite3", ".sqlitedb", ".sqlite-wal", ".realm")
+DB_SUZGEC = " OR ".join(f"lower(ad) LIKE '%{u}'" for u in DB_UZANTILAR if not u.endswith("-wal"))
+DB_SAYFA = 200                                  # bir sayfada gösterilen kayıt
+DB_SINIR = 8 * 1024 * 1024 * 1024               # portable rapordan açılabilecek en büyük veritabanı
+_DB_TARIH_AD = re.compile(r"date|time|tarih|zaman|stamp|_at$|^at$|expir|created|modified", re.I)
+
+
+def _sql_ad(ad) -> str:
+    """SQLite tanımlayıcısını güvenle alıntılar (tablo/kolon adları sorguya ancak böyle girer)."""
+    return '"' + str(ad).replace('"', '""') + '"'
+
+
+def db_dosyasi(st, cid: str, kid: str, rel: str) -> Path:
+    """İncelenecek veritabanının yerel yolu. Portable raporda (.ambx) çalışma klasörüne çıkarılır."""
+    p = st.dosya_koku(cid, kid) / rel
+    if p.is_file():
+        return p
+    f, boyut, _ = st.dosya_ac(cid, kid, rel)
+    if boyut > DB_SINIR:
+        f.close()
+        raise ValueError("Veritabanı bu görüntüleyici için fazla büyük")
+    hedef = CALISMA / "vt" / f"{_id(cid + kid + rel)}{Path(rel).suffix or '.db'}"
+    hedef.parent.mkdir(parents=True, exist_ok=True)
+    if hedef.exists() and hedef.stat().st_size == boyut:
+        f.close()
+        return hedef
+    gecici = hedef.with_name(hedef.name + ".tmp")
+    with f, open(gecici, "wb") as c:
+        shutil.copyfileobj(f, c, 1024 * 1024)
+    gecici.replace(hedef)
+    return hedef
+
+
+def sqlite_ac(p: Path) -> sqlite3.Connection:
+    """Veritabanını salt okunur açar. Özgün dosyaya yazılmaz, kilit alınmaz (immutable);
+    yanında dolu bir -wal varsa içeriği de görünsün diye üçlü dosya çalışma klasörüne kopyalanır."""
+    with open(p, "rb") as f:
+        if f.read(16) != SQLITE_BASLIK:
+            raise ValueError("Bu dosya SQLite veritabanı değil")
+    wal = p.with_name(p.name + "-wal")
+    if wal.is_file() and wal.stat().st_size:
+        hedef = CALISMA / "vt" / f"wal_{_id(str(p.resolve()))}{p.suffix or '.db'}"
+        hedef.parent.mkdir(parents=True, exist_ok=True)
+        imza = f"{p.stat().st_size}:{int(p.stat().st_mtime)}:{wal.stat().st_size}:{int(wal.stat().st_mtime)}"
+        damga = hedef.with_name(hedef.name + ".imza")
+        if not hedef.exists() or not damga.exists() or damga.read_text(encoding="utf-8") != imza:
+            for ek in ("", "-wal", "-shm"):
+                kaynak = p.with_name(p.name + ek)
+                if kaynak.is_file():
+                    shutil.copy2(kaynak, hedef.with_name(hedef.name + ek))
+            damga.write_text(imza, encoding="utf-8")
+        return sqlite3.connect(f"{hedef.as_uri()}?mode=ro", uri=True)
+    return sqlite3.connect(f"{p.as_uri()}?immutable=1", uri=True)
+
+
+def _db_deger(v):
+    """JSON'a çevrilebilir gösterim. BLOB'lar uzunluk + onaltılık önizleme (okunabiliyorsa metin) olur."""
+    if isinstance(v, bytes):
+        metin = None
+        try:
+            c = v.decode("utf-8")
+            if c and sum(ch.isprintable() or ch in " \t\r\n" for ch in c) / len(c) > 0.9:
+                metin = c[:4000]
+        except UnicodeDecodeError:
+            pass
+        return {"_blob": len(v), "hex": v[:32].hex(), "metin": metin}
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        return str(v)
+    return v
+
+
+def _db_tarih_kolonu(ad: str, ornekler: list) -> bool:
+    """Kolon zaman damgası taşıyor mu? Ad ipucu + değerlerin makul tarihe düşmesi aranır."""
+    if not _DB_TARIH_AD.search(ad or ""):
+        return False
+    sayilar = [v for v in ornekler if isinstance(v, int) and v > 0][:20]
+    if not sayilar:
+        return False
+    uyan = 0
+    for v in sayilar:
+        for sn in (v, v / 1000, v / 1_000_000, v / 1_000_000 - 11644473600, v + 978307200):
+            if 9.467e8 <= sn <= 4.1e9:                     # 2000 - 2099
+                uyan += 1
+                break
+    return uyan >= max(1, len(sayilar) // 2)
+
+
+def db_tablolar(st: Durum, cid: str, q: dict):
+    """Veritabanındaki tablo ve görünümlerin listesi."""
+    kid, yol = q.get("c") or "", q.get("yol") or ""
+    p = db_dosyasi(st, cid, kid, yol)
+    with contextlib.closing(sqlite_ac(p)) as db:
+        tablolar = []
+        for ad, tur, sql in db.execute(
+                "SELECT name, type, sql FROM sqlite_master WHERE type IN ('table','view') "
+                "AND name NOT LIKE 'sqlite@_%' ESCAPE '@' ORDER BY type, name"):
+            try:
+                satir = db.execute(f"SELECT COUNT(*) FROM {_sql_ad(ad)}").fetchone()[0]
+            except sqlite3.Error:
+                satir = None
+            kolon = [r[1] for r in db.execute(f"PRAGMA table_info({_sql_ad(ad)})")]
+            tablolar.append({"ad": ad, "tur": tur, "satir": satir, "kolonlar": kolon, "sql": sql})
+        bilgi = {}
+        for pragma in ("page_size", "encoding", "user_version", "application_id", "journal_mode"):
+            try:
+                bilgi[pragma] = db.execute(f"PRAGMA {pragma}").fetchone()[0]
+            except sqlite3.Error:
+                pass
+        try:
+            butunluk = db.execute("PRAGMA quick_check(1)").fetchone()[0]
+        except sqlite3.Error as e:
+            butunluk = str(e)
+    return {"ad": Path(yol).name, "yol": yol, "boyut": p.stat().st_size, "tablolar": tablolar,
+            "bilgi": bilgi, "butunluk": butunluk,
+            "wal": p.with_name(p.name + "-wal").is_file()}
+
+
+def _csv_hucre(v):
+    """CSV hücresi. Hesap tablosunda formül olarak yorumlanabilecek değerler tırnaklanır."""
+    if isinstance(v, bytes):
+        return f"[BLOB {len(v)} bayt]"
+    m = "" if v is None else str(v)
+    return "'" + m if m[:1] in ("=", "+", "-", "@") else m
+
+
+def db_csv(st: Durum, cid: str, q: dict):
+    """Tablonun tamamını CSV olarak üretir (akış hâlinde)."""
+    kid, yol, tablo = q.get("c") or "", q.get("yol") or "", q.get("tablo") or ""
+    ara = (q.get("ara") or "").strip()
+    p = db_dosyasi(st, cid, kid, yol)
+    db = sqlite_ac(p)
+    kolonlar = [r[1] for r in db.execute(f"PRAGMA table_info({_sql_ad(tablo)})")]
+    if not kolonlar:
+        db.close()
+        raise ValueError("Tablo bulunamadı")
+    kosul, param = "", []
+    if ara:
+        kosul = " WHERE " + " OR ".join(f"CAST({_sql_ad(k)} AS TEXT) LIKE ?" for k in kolonlar)
+        param = [f"%{ara}%"] * len(kolonlar)
+    cur = db.execute(f"SELECT * FROM {_sql_ad(tablo)}{kosul}", param)
+
+    def uret():
+        import csv as _csv
+        tampon = io.StringIO()
+        yazici = _csv.writer(tampon, delimiter=";", lineterminator="\r\n")
+        with contextlib.closing(db):
+            yazici.writerow([d[0] for d in cur.description])
+            for satir in cur:
+                yazici.writerow([_csv_hucre(v) for v in satir])
+                if tampon.tell() > 256 * 1024:
+                    yield tampon.getvalue().encode("utf-8")
+                    tampon.seek(0)
+                    tampon.truncate()
+        yield tampon.getvalue().encode("utf-8")
+
+    return f"{Path(yol).stem}_{tablo}.csv", uret()
+
+
+def db_satirlar(st: Durum, cid: str, q: dict):
+    """Bir tablonun kayıtları: sayfalı, aranabilir, sıralanabilir."""
+    kid, yol, tablo = q.get("c") or "", q.get("yol") or "", q.get("tablo") or ""
+    ara = (q.get("ara") or "").strip()
+    sayfa = max(1, int(q.get("sayfa") or 1))
+    sirala, yon = q.get("sirala") or "", (q.get("yon") or "").lower()
+    p = db_dosyasi(st, cid, kid, yol)
+    with contextlib.closing(sqlite_ac(p)) as db:
+        kolonlar = [r[1] for r in db.execute(f"PRAGMA table_info({_sql_ad(tablo)})")]
+        if not kolonlar:
+            raise ValueError("Tablo bulunamadı")
+        kosul, param = "", []
+        if ara:
+            kosul = " WHERE " + " OR ".join(f"CAST({_sql_ad(k)} AS TEXT) LIKE ?" for k in kolonlar)
+            param = [f"%{ara}%"] * len(kolonlar)
+        toplam = db.execute(f"SELECT COUNT(*) FROM {_sql_ad(tablo)}{kosul}", param).fetchone()[0]
+        duzen = f" ORDER BY {_sql_ad(sirala)} {'DESC' if yon == 'desc' else 'ASC'}" if sirala in kolonlar else ""
+        cur = db.execute(f"SELECT * FROM {_sql_ad(tablo)}{kosul}{duzen} LIMIT ? OFFSET ?",
+                         param + [DB_SAYFA, (sayfa - 1) * DB_SAYFA])
+        adlar = [d[0] for d in cur.description]
+        ham = cur.fetchall()
+    sutun = [{"ad": a, "tarih": _db_tarih_kolonu(a, [r[i] for r in ham])} for i, a in enumerate(adlar)]
+    return {"tablo": tablo, "kolonlar": sutun, "satirlar": [[_db_deger(v) for v in r] for r in ham],
+            "toplam": toplam, "sayfa": sayfa, "boyut": DB_SAYFA}
+
+
 BOLUMLER = {
     # ad: (sql, kolonlar[(alan, başlık, tür)], aranacak alanlar, varsayılan sıralama)
     "cagrilar": ("SELECT id, tarih, tur, numara, isim, sure, konum, sim FROM cagrilar",
@@ -1166,6 +1354,11 @@ BOLUMLER = {
                  [("ad", "Ad", "dosya"), ("kategori", "Tür", "rozet"), ("boyut", "Boyut", "boyut"),
                   ("mtime", "Değiştirme", "tarih"), ("uygulama", "Uygulama", "metin"), ("yol", "Yol", "yol")],
                  ["ad", "yol", "uygulama"], "mtime DESC"),
+    "veritabanlari": ("SELECT id, ad, boyut, mtime, uygulama, yol, cikarma FROM dosyalar WHERE "
+                      + DB_SUZGEC,
+                      [("ad", "Ad", "dosya"), ("boyut", "Boyut", "boyut"), ("mtime", "Değiştirme", "tarih"),
+                       ("uygulama", "Uygulama", "metin"), ("yol", "Yol", "yol")],
+                      ["ad", "yol", "uygulama"], "boyut DESC"),
     "uygulamalar": ("SELECT paket AS id, ad, paket, COALESCE(surum_adi, surum) AS surum, surum AS surum_kodu, "
                     "ilk_yukleme, guncelleme, yukleyen, uid, ucuncu, apk FROM uygulamalar",
                     [("ad", "Ad", "uygulama"), ("paket", "Paket", "metin"), ("surum", "Sürüm", "metin"),
@@ -1359,6 +1552,7 @@ def ozet(st: Durum, cid: str):
             "uygulamalar": say("SELECT COUNT(*) FROM uygulamalar"),
             "cagrilar": say("SELECT COUNT(*) FROM cagrilar"),
             "dosyalar": say("SELECT COUNT(*) FROM dosyalar"),
+            "veritabanlari": say("SELECT COUNT(*) FROM dosyalar WHERE " + DB_SUZGEC),
             "hesaplar": say("SELECT COUNT(*) FROM hesaplar"),
             "kisiler": say(f"SELECT COUNT(*) FROM ({kisiler_sorgusu()})"),
             "mesajlar": say("SELECT COUNT(*) FROM mesajlar"),
@@ -1720,6 +1914,28 @@ class Isleyici(BaseHTTPRequestHandler):
                 else:
                     govde = rapor_html(st, cid)
                 return self._gonder(200, govde.encode("utf-8"), "text/html; charset=utf-8")
+            if u.path == "/api/db_csv":
+                try:
+                    ad, akis = db_csv(st, q.get("cihaz", ""), q)
+                except (ValueError, FileNotFoundError, KeyError, sqlite3.Error) as e:
+                    return self._json({"hata": str(e)}, 400)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(ad)}")
+                self.end_headers()
+                try:
+                    self.wfile.write(b"\xef\xbb\xbf")           # Excel'in UTF-8'i tanıması için
+                    for parca in akis:
+                        self.wfile.write(parca)
+                except (ConnectionResetError, BrokenPipeError):
+                    pass
+                return
+            if u.path in ("/api/db_tablolar", "/api/db_satirlar"):
+                try:
+                    islev = db_tablolar if u.path.endswith("tablolar") else db_satirlar
+                    return self._json(islev(st, q.get("cihaz", ""), q))
+                except (ValueError, FileNotFoundError, KeyError, sqlite3.Error) as e:
+                    return self._json({"hata": str(e)}, 400)
             if u.path == "/api/mesaj_konusmalar":
                 return self._json(mesaj_konusmalari(st, q.get("cihaz", ""), q))
             if u.path == "/api/mesaj_konusmasi":

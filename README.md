@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.10.2-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.11.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -207,8 +207,13 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 - **Cihazlar:** Aynı telefonun komple, WhatsApp, kayıt ve not yedekleri tek cihaz altında birleşir. Gruplama seri numarasına (yoksa modele) göre yapılır; aynı telefon ayrı kartlarda göründüğünde **Cihazları birleştir** düğmesiyle kartları işaretleyip tek cihazda toplayabilirsiniz. Dosyalar yerinde kalır, yalnızca inceleme bunları tek cihaz sayar; **Birleştirmeyi geri al** ile ayrılır.
 - **Cihaz paneli:** İstatistik, çıkarma bilgisi (başlangıç, bitiş, süre), sahip (hesaplar), **genel bilgi** (olay numarası, kanıt numarası, el koyma tarihi ve yeri, el koyan, mühür no vb. ve istenen kadar ek alan; raporların kapağına yazılır), cihaz bilgisi ve inceleyici notu.
 - **WhatsApp sohbetleri:** WhatsApp sayfasında yedeğin yanındaki **Anahtar gir** ile 64 haneli uçtan uca yedek anahtarı (crypt15) veya anahtar dosyası (`encrypted_backup.key`, ya da root ile alınmış `key` — crypt12/14) girilirse sohbetler çözülüp WhatsApp görünümünde açılır; medyalar yedekteki dosyalarla eşleştirilir. Anahtar saklanmaz; çözülen veritabanı `%LOCALAPPDATA%\Ambar\incele\whatsapp` altına yazılır.
-- **Genel bölümler:** Uygulamalar, Çağrılar, Dosyalar, Hesaplar, Kişiler, Mesajlar, Notlar, Tarayıcı, Medya bilgisi, Wi-Fi ağları, Sözlük ve Raporlar. Hepsinde arama, sıralama, sayfalama ve ayrıntı paneli var.
+- **Genel bölümler:** Uygulamalar, Çağrılar, Dosyalar, **Veritabanları**, Hesaplar, Kişiler, Mesajlar, Notlar, Tarayıcı, Medya bilgisi, Wi-Fi ağları, Sözlük ve Raporlar. Hepsinde arama, sıralama, sayfalama ve ayrıntı paneli var.
+- **Veritabanı görüntüleyici:** Çıkarmadaki her SQLite dosyası (`.db`, `.sqlite`, `.sqlite3`, `.db3`) programın içinde açılır: tablo ve görünüm listesi (kayıt sayılarıyla), tablo içinde arama, kolona göre sıralama, sayfalama, satır ayrıntısı ve tablonun CSV'ye aktarımı. Zaman damgası taşıyan kolonların altında okunur tarih gösterilir (saniye, milisaniye, mikrosaniye ile 1601 ve 2001 başlangıçlı biçimler tanınır); BLOB hücreleri boyutuyla, okunabiliyorsa metniyle görünür. Veritabanı **salt okunur** açılır (`immutable`): özgün dosyaya yazılmaz, kilit alınmaz; yanında dolu bir `-wal` varsa içeriği de görünsün diye üçlü dosya çalışma klasörüne kopyalanıp oradan okunur. Bir dosyayı doğrudan açmak için Dosyalar veya Veritabanları bölümünde kaydı seçip **Veritabanını aç** düğmesine basın.
 - **Analitik:** Genel arama, istatistik grafikleri, etiketli deliller, fotoğraf/video galerisi ve zaman çizelgesi.
+<p align="center">
+  <img src="docs/veritabani.png" width="820" alt="Veritabanı görüntüleyici (örnek veriyle)">
+</p>
+
 - **Uygulamalar:** Verisi bulunan uygulamalar. WhatsApp için her hesabın mesaj yedekleri ve medya klasörleri ayrı gösterilir.
 - **Delil etiketleme ve rapor:** Herhangi bir kayıt açıklamayla etiketlenebilir; özet rapor tarayıcıdan PDF olarak kaydedilebilir.
 
@@ -359,7 +364,8 @@ WhatsApp'ta birden fazla hesap varsa ek hesabın verileri `WhatsApp/accounts/<id
 - **`adb backup`** Android 12 ve sonrasında çoğu uygulamanın verisini içermez. WhatsApp ise bu yöntemle yedeklenmeye hiçbir sürümde izin vermez. WhatsApp için klasör yedeğini kullanın.
 - **`Android/data` ve `Android/obb`** Android 11 ve sonrasında korunur; root olmadan içerikleri alınamaz.
 - **WhatsApp mesaj yedekleri** (`.crypt14` / `.crypt15`) şifrelidir. İnceleme programı 64 haneli anahtar veya anahtar dosyasıyla çözer; uçtan uca yedekte anahtar yerine **parola** seçildiyse yedek WhatsApp sunucusu olmadan çözülemez.
-- **Not yedekleri** MIUI / HyperOS yerel yedekleme biçimine göre çözülür. Başka marka not uygulamaları desteklenmez. Yedek `MIUI BACKUP` sarmalı içindeki `ANDROID BACKUP` akışıdır; Notlar uygulaması boş yedeklenmişse program "yedekte not metni yok" diyerek kaç kayıt gördüğünü bildirir.
+- **Not yedekleri** MIUI / HyperOS yerel yedekleme biçimine göre çözülür. Başka marka not uygulamaları desteklenmez. Yedek `MIUI BACKUP` sarmalı içindeki `ANDROID BACKUP` akışıdır ve içinde iki ayrı kayıt bloğu bulunur: buluta eşitlenmiş notların bloğu (metin yerine yalnızca not kimliği taşır) ve yerel notlar bloğu (düz metin notlar ile görev listeleri; işaretli maddeler `[x]` olarak yazılır). Program ikisini de okur.
+- Notlar **Xiaomi hesabıyla buluta eşitleniyorsa** (Ayarlar → Mi Hesabı → Xiaomi Cloud → Notlar) yerel yedek yalnızca kimlikleri içerir; bu durumda yedekten not metni çıkmaz ve program kaç kayıt gördüğünü bildirir. Notlar uygulamasının verisi `/data/data/com.miui.notes` altında durur ve root olmadan (adb ile de) okunamaz; sağlayıcısı dışa kapalıdır. Böyle bir cihazda notlar için eşitlemeyi kapatıp yeni bir yedek aldırmak veya Notlar uygulamasından dışa aktarmak gerekir.
 - **MiBackup yedekleri** telefonda parola konarak alındıysa şifrelidir; dosya alınır ama içeriği çözülemez.
 - Şifreli `.ab` ve MIUI yedekleri çözülmez; yedeği alırken şifre koymayın.
 - **SIM bilgisi (telefondan):** Android 14 ve sonrası `dumpsys` çıktısında ICCID, IMSI ve numarayı maskeler. Ambar bu alanları ayrıca **IPhoneSubInfo** servisinden okur (adb kabuğu `READ_PRIVILEGED_PHONE_STATE` iznine sahiptir): takılı SIM'in ICCID ve IMSI değerleri maskesiz alınır ve `kayitlar/sim_adb.json`'a yazılır. **Android Agent** bu alanları uygulama izniyle okur: **numara, operatör, ülke ve görünen ad maskesiz** gelir, Android 9 ve öncesinde ICCID ile IMSI de alınır. Android 10 ve sonrasında ICCID/IMSI/IMEI yalnızca ayrıcalıklı uygulamalara açık olduğu için bunlar maskeli kalır; tam değerler için kartı kart okuyucuyla (UICC) okuyun. SIM kart imajında rehber, SMS ve konum dosyaları için kartın PIN'i gerekir (PIN kapalıysa gerekmez). eSIM okunamaz.
