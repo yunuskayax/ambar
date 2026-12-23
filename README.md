@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.10.1-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.10.2-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -250,6 +250,7 @@ Raporlar\
 - Görüntüleyicideki **Bütünlüğü doğrula** düğmesi her öğenin özetini ve `.sha256` dosyasını tüm dosyayla karşılaştırır.
 - Rapor salt okunur açılır; eklenen etiket ve notlar yanındaki `<ad>.inceleme.sqlite` dosyasına yazılır, rapor dosyasının özeti değişmez.
 - Eski sürümlerin klasör biçimindeki raporları (`rapor.ambar` + `dosyalar\`) da açılır.
+- Görüntüleyicinin kendi simgesi vardır (mavi zemin, ambar ve büyüteç), böylece Ambar'ın kendisiyle karıştırılmaz. Simge `tools\make_icon_incele.ps1` ile üretilir.
 
 > **Kişiler:** Android, rehberin adb ile okunmasına izin vermez (`READ_CONTACTS`). Kişiler bölümü bu yüzden çağrı kaydı ve mesajlardaki isim/numara bilgilerinden türetilir.
 

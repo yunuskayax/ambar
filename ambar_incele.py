@@ -74,6 +74,12 @@ AD_DESENI = re.compile(r"^(?:(?P<model>.+?)_)?(?P<tur>komple|whatsapp|kayitlar|n
                        r"_(?P<ts>\d{8}_\d{6})$")
 
 
+def incele_simgesi(uzanti: str) -> Path:
+    """İnceleme programının simgesi (yoksa Ambar simgesine düşer)."""
+    kendi = core.PAKET_DIR / f"icon_incele.{uzanti}"
+    return kendi if kendi.exists() else core.PAKET_DIR / f"icon.{uzanti}"
+
+
 def _id(s: str) -> str:
     return hashlib.sha1(s.encode("utf-8")).hexdigest()[:12]
 
@@ -300,6 +306,22 @@ HESAP = re.compile(r"Account \{name=([^,]+), type=([^}]+)\}")
 HESAP_CIFTI = re.compile(r"([^\s/\[\]{}\"']{2,60})/((?:com|www|org|net)\.[\w.]+)")
 
 
+def _KAYNAK_SIRASI(kaynak: str) -> int:
+    """Aday kaynağının güvenilirlik sırası (küçük = daha güvenilir)."""
+    k = (kaynak or "").lower()
+    if "ambar agent" in k:
+        return 0                          # cihazın hesap yöneticisi / sağlayıcıları
+    if "uygulama ad" in k:
+        return 1                          # paket yöneticisinden uygulama adı
+    if "hesap_kaynaklari" in k or "hesaplar.txt" in k:
+        return 2                          # hesap dökümleri
+    if "paketler" in k:
+        return 3
+    if k == "dosya yolu":
+        return 5
+    return 4                              # çıkarmadaki diğer dosyalar (cozulen/, agent/, kayitlar/)
+
+
 def maske_coz(ad: str, adaylar: dict):
     """
     'ahmet***5@gmail.com' gibi maskeli adı, başka kaynaklardaki açık değerlerle eşleştirir.
@@ -320,6 +342,11 @@ def maske_coz(ad: str, adaylar: dict):
     for bulunan in (esit, diger):
         if len(bulunan) == 1:
             return next(iter(bulunan.values()))
+        if bulunan:                      # birden çok aday: en güvenilir kaynaktan tek tane varsa o
+            en_iyi = min(_KAYNAK_SIRASI(k) for _a, k in bulunan.values())
+            secili = [x for x in bulunan.values() if _KAYNAK_SIRASI(x[1]) == en_iyi]
+            if len(secili) == 1:
+                return secili[0]
     return None, None
 
 
@@ -342,8 +369,21 @@ def _dosyalardan_adaylar(kok: Path, maskeli: list[str], sinir_bayt=400 * 1024 * 
     yalnızca maskeli değerin deseni aranır, bulunan değerler aday listesine eklenir. Taranan toplam
     veri sinir_bayt ile sınırlıdır.
     """
-    desenler = [(ad, _maske_deseni(ad, tek_sozcuk=True)) for ad in maskeli
-                if len(re.sub(r"\*+", "", ad)) >= 4]
+    # Dosya taraması yalnızca kimlik biçimli değerler için: sayısal kimlik (Facebook/Instagram) veya
+    # e-posta. Serbest metin adları (ör. "Mes***ger") minified JS gibi dosyalarda rastgele eşleşir;
+    # onlar hesap yöneticisi, uygulama adı ve hesap dökümlerinden çözülür.
+    desenler = []
+    for ad in maskeli:
+        acik = re.sub(r"\*+", "", ad)
+        if len(acik) < 4:
+            continue
+        if acik.isdigit():
+            bicim = re.compile(r"^\d+$")
+        elif "@" in ad:
+            bicim = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+        else:
+            continue
+        desenler.append((ad, _maske_deseni(ad, tek_sozcuk=True), bicim))
     if not desenler:
         return {}
     bulunan, okunan = {}, 0
@@ -363,10 +403,10 @@ def _dosyalardan_adaylar(kok: Path, maskeli: list[str], sinir_bayt=400 * 1024 * 
             except OSError:
                 continue
             okunan += boyut
-            for ad, desen in desenler:
+            for ad, desen, bicim in desenler:
                 for m in desen.finditer(metin):
                     deger = m.group(0)
-                    if "*" not in deger and deger != ad:
+                    if "*" not in deger and deger != ad and bicim.fullmatch(deger):
                         bulunan.setdefault(deger, f"{etiket}/{p.name}")
     return bulunan
 
@@ -376,9 +416,9 @@ def _hesaplari_yaz(db, hesaplar: list, adaylar: dict):
     for ad, tur, dosya in hesaplar:
         kaynak = dosya
         if "*" in ad:
-            tam, nereden = maske_coz(ad, adaylar)
+            tam, _nereden = maske_coz(ad, adaylar)
             if tam:
-                ad, kaynak = tam, f"{dosya} (maske çözüldü: {nereden})"
+                ad = tam                      # kaynak sütununda ek açıklama gösterilmez
             else:
                 kaynak = dosya                      # değer zaten maskeli görünüyor, ek not yazılmaz
         if (ad.lower(), tur) in gorulen:
@@ -1611,7 +1651,7 @@ class Isleyici(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 return self._gonder(200, ARAYUZ.read_bytes(), "text/html; charset=utf-8")
             if u.path == "/icon.png":
-                return self._gonder(200, (core.PAKET_DIR / "icon.png").read_bytes(), "image/png")
+                return self._gonder(200, incele_simgesi("png").read_bytes(), "image/png")
             if u.path == "/api/cihazlar":
                 if q.get("yenile"):
                     st.yenile()
@@ -1924,7 +1964,7 @@ def portable_baslat(argv=None):
     kok = tk.Tk()
     kok.withdraw()
     try:
-        kok.iconbitmap(default=str(core.PAKET_DIR / "icon.ico"))
+        kok.iconbitmap(default=str(incele_simgesi("ico")))
     except tk.TclError:
         pass
     if not yol.exists():

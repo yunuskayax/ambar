@@ -59,8 +59,9 @@ $versiyonIncele = $versiyon.Replace("'Ambar - Android Veri Alma Aracı'", "'Amba
     Replace("'Ambar.exe'", "'AmbarIncele.exe'").Replace("'ProductName', 'Ambar'", "'ProductName', 'Ambar İnceleme'")
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot "build\version_info_incele.txt"), $versiyonIncele, (New-Object Text.UTF8Encoding $false))
 python -m PyInstaller --noconfirm --clean --onefile --windowed `
-    --name AmbarIncele --icon "$K\icon.ico" --version-file "$K\build\version_info_incele.txt" `
+    --name AmbarIncele --icon "$K\icon_incele.ico" --version-file "$K\build\version_info_incele.txt" `
     --add-data "$K\icon.ico;." --add-data "$K\icon.png;." `
+    --add-data "$K\icon_incele.ico;." --add-data "$K\icon_incele.png;." `
     --add-data "$K\incele\index.html;incele" --hidden-import ambar_rapor --hidden-import ambar_sim --hidden-import ambar_simge --hidden-import ambar_destek `
     --distpath "$K\dist" --workpath "$K\build\work_incele" --specpath "$K\build" `
     "$K\ambar_incele_portable.py"
@@ -73,6 +74,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --add-data "$K\platform-tools\AdbWinApi.dll;platform-tools" `
     --add-data "$K\platform-tools\AdbWinUsbApi.dll;platform-tools" `
     --add-data "$K\icon.ico;." --add-data "$K\icon.png;." `
+    --add-data "$K\icon_incele.ico;." --add-data "$K\icon_incele.png;." `
     --add-data "$K\incele\index.html;incele" --hidden-import ambar_incele --hidden-import ambar_rapor --hidden-import ambar_whatsapp --hidden-import ambar_ambx --hidden-import ambar_sim --hidden-import ambar_simge --hidden-import ambar_destek `
     --add-data "$K\dist\AmbarIncele.exe;." `
     --add-data "$K\agent\ambar_agent.apk;agent" --hidden-import ambar_agent `

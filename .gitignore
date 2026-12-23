@@ -22,3 +22,6 @@ __pycache__/
 # Android Agent derleme araçları (JDK, build-tools, android.jar) ve imza anahtarı
 .arac/
 agent/*.apk
+
+# Kurulu exe dogrulama ozeti (yerel)
+Ambar.exe.sha256
