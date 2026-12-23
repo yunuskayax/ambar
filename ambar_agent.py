@@ -58,6 +58,16 @@ RCS_URI = [("content://im/chat", "RCS sohbet"), ("content://im/message", "RCS me
            ("content://rcs/chat", "RCS sohbet"), ("content://com.samsung.rcs/message", "RCS mesaj")]
 AYAR_URI = [("global", "content://settings/global"), ("secure", "content://settings/secure"),
             ("system", "content://settings/system")]
+# Not uygulamaları: markaya göre değişir, sırayla denenir (dışa açık olmayanlar yanıt vermez)
+NOT_URI = [("content://notes/note", "Xiaomi Notlar"), ("content://com.miui.notes/note", "Xiaomi Notlar"),
+           ("content://com.miui.notes.provider/note", "Xiaomi Notlar"),
+           ("content://notes/folder", "Xiaomi Notlar (klasör)"),
+           ("content://com.android.notes/note", "Notlar"),
+           ("content://com.coloros.note/note", "ColorOS Notlar"),
+           ("content://com.nearme.note/note", "ColorOS Notlar"),
+           ("content://com.samsung.android.app.notes.provider/note", "Samsung Notes"),
+           ("content://com.vivo.notes/note", "Vivo Notlar"),
+           ("content://com.huawei.notepad/note", "Huawei Notlar")]
 
 
 class AgentHatasi(RuntimeError):
@@ -323,12 +333,20 @@ def _jsonl(yol: Path, satirlar):
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
-def _kaldirilsin_mi(soru) -> bool:
-    """İşlem sonunda ajanın telefondan kaldırılıp kaldırılmayacağı. soru=None ise kaldırılır."""
+def _kaldirilsin_mi(soru, oneri: bool = True) -> bool:
+    """
+    İşlem sonunda ajanın kaldırılıp kaldırılmayacağı. soru=None ise kaldırılır.
+
+    oneri=False: izinler telefonda elle verildi; ajan kaldırılırsa o onaylar da silinir ve sonraki
+    çıkarmada baştan istenir. Bu durumda kullanıcıya "telefonda bıraksak mı" diye önerilir.
+    """
     if soru is None:
         return True
     try:
-        return bool(soru())
+        try:
+            return bool(soru(oneri))
+        except TypeError:
+            return bool(soru())
     except Exception:
         return True                              # soru sorulamadıysa telefonda iz bırakma
 
@@ -479,6 +497,40 @@ def sim_oku(ag: Agent, ham: Path, notlar: list):
     return kayit
 
 
+def not_oku(ag: Agent, ham: Path, notlar: list):
+    """
+    Telefondaki not uygulamasının içerik sağlayıcısından notlar.
+
+    Not uygulamaları sağlayıcılarını genelde dışa kapatır; yanıt veren olursa notlar yedek almadan
+    doğrudan okunur, olmazsa MIUI yedeği (MiBackup) yöntemi kullanılır. Hangi sağlayıcının yanıt
+    verdiği okunamayanlar.txt'ye yazılır.
+    """
+    kayit, ham_satir, calisan = [], [], []
+    for uri, uygulama in NOT_URI:
+        satir, hata = _dene(ag, uri)
+        if satir is None:
+            continue
+        calisan.append(uri)
+        for r in satir:
+            ham_satir.append(dict(r, _uri=uri))
+            metin = (r.get("content") or r.get("note") or r.get("snippet") or r.get("text")
+                     or r.get("title") or "")
+            if not str(metin).strip():
+                continue
+            kayit.append({"metin": str(metin),
+                          "olusturma": _ms(r.get("created_date") or r.get("created") or r.get("createdTime")),
+                          "degistirme": _ms(r.get("modified_date") or r.get("modified") or r.get("date")
+                                            or r.get("lastModifiedTime")),
+                          "baslik": r.get("title"), "klasor": r.get("folder_id"), "uygulama": uygulama,
+                          "kaynak": uri})
+    if ham_satir:
+        _jsonl(ham / "notlar.jsonl", ham_satir)
+    if not calisan:
+        notlar.append("notlar: hiçbir not sağlayıcısı yanıt vermedi "
+                      "(not uygulamaları verisini paylaşmaz; MIUI Yedeği yöntemini kullanın)")
+    return kayit
+
+
 def wifi_oku(ag: Agent, ham: Path, notlar: list):
     """Wi-Fi erişim noktaları: bağlı ağ, kayıtlı ağlar (Android 10 öncesi) ve çevrede görünen ağlar."""
     satir = ag.json("wifi")
@@ -550,6 +602,102 @@ def depolama_izni_ver() -> bool:
         r = core.adb("shell", komut)
         cikti = ((r.stdout or "") + (r.stderr or "")).strip()
         if r.returncode == 0 and not any(x in cikti for x in ("Error", "Exception", "Permission Denial", "Usage:")):
+            return True
+    return False
+
+
+# Veri okumak için gereken, kullanıcı onayı isteyen izinler (hangisi eksikse o veri alınamaz)
+GEREKLI_IZINLER = {"READ_CONTACTS": "rehber", "READ_CALL_LOG": "çağrı kaydı", "READ_SMS": "SMS/MMS",
+                   "READ_CALENDAR": "takvim", "GET_ACCOUNTS": "hesaplar", "READ_PHONE_STATE": "SIM bilgisi",
+                   "READ_PHONE_NUMBERS": "SIM numarası", "READ_MEDIA_IMAGES": "fotoğraf üstverisi",
+                   "READ_MEDIA_VIDEO": "video üstverisi", "READ_MEDIA_AUDIO": "ses üstverisi",
+                   "BLUETOOTH_CONNECT": "Bluetooth cihazları"}
+
+
+def saglayici_hesaplari(*satir_listeleri) -> list[dict]:
+    """
+    İçerik sağlayıcılarındaki hesap adları (account_name / account_type).
+
+    AccountManager, Android 8'den beri yalnızca görünürlüğü açık hesapları verir (Facebook, Instagram
+    gibi uygulamalar kendi hesaplarını gizler). Rehber ve takvim sağlayıcılarındaki satırlar ise hesabı
+    MASKESİZ taşır; telefonun 'dumpsys account' çıktısındaki maskeli kayıtlar bunlarla tamamlanır.
+    """
+    gorulen, out = set(), []
+    for satirlar in satir_listeleri:
+        for r in satirlar or []:
+            ad = (r.get("account_name") or "").strip()
+            tur = (r.get("account_type") or "").strip()
+            if not ad or "*" in ad or (ad.lower(), tur) in gorulen:
+                continue
+            gorulen.add((ad.lower(), tur))
+            out.append({"ad": ad, "tur": tur, "kaynak": "sağlayıcı (rehber/takvim)"})
+    return out
+
+
+def eksik_izinler(bilgi: dict) -> list[str]:
+    """Ajanın bildirdiği izin durumundan, veri için gereken ama verilmemiş olanlar."""
+    izin = bilgi.get("izinler") or {}
+    eksik = []
+    for tam, verildi in izin.items():
+        kisa = tam.split(".")[-1]
+        if kisa in GEREKLI_IZINLER and not verildi:
+            eksik.append(kisa)
+    return eksik
+
+
+def izinleri_sagla(ag: Agent, bilgi: dict, bekleme=240) -> tuple[dict, list[str], str]:
+    """
+    Çıkarmadan önce izinleri tamamlar. (güncel bilgi, hâlâ eksik olanlar) döndürür.
+
+    Önce adb ile verilmeye çalışılır. Bazı ROM'larda (Android 15 / HyperOS) adb kabuğunda
+    GRANT_RUNTIME_PERMISSIONS bulunmaz; ne 'adb install -g' ne de 'pm grant' çalışır. O zaman ajan
+    izinleri telefonda kullanıcıya sorar ve program onay verilene kadar bekler. Böylece izinsiz
+    başlayıp boş veri toplanmaz.
+    """
+    eksik = eksik_izinler(bilgi)
+    if not eksik:
+        return bilgi, [], "zaten vardı"
+    ag.izinleri_ver()                                   # adb ile dene (çoğu cihazda yeter)
+    bilgi = ag.json("bilgi")[0]
+    eksik = eksik_izinler(bilgi)
+    if not eksik:
+        print("    İzinler adb ile verildi.")
+        return bilgi, [], "adb"
+    veriler = sorted({GEREKLI_IZINLER[x] for x in eksik})
+    print(f"\n>>> TELEFONA BAKIN: {len(eksik)} izin onayı gerekiyor ({', '.join(veriler)}).")
+    print("    Bu cihaz izinleri adb ile vermeye kapalı; ekranda çıkan pencerelerde 'İzin ver' deyin.")
+    try:
+        ag.json("izin_iste")                            # ajan izin pencerelerini açar (sürüm 4+)
+    except Exception:
+        pass
+    izin_ekrani_ac()                                    # pencere çıkmazsa: uygulama izin ayarları
+    son = time.time() + bekleme
+    while time.time() < son and eksik:
+        time.sleep(2)
+        try:
+            bilgi = ag.json("bilgi")[0]
+        except AgentHatasi:
+            raise
+        except Exception:
+            continue
+        eksik = eksik_izinler(bilgi)
+        core.ilerleme(None, f"Telefonda izin bekleniyor ({len(eksik)} izin, {int(son - time.time())} sn)")
+    if eksik:
+        print(f"    UYARI: hâlâ verilmeyen izinler: {', '.join(eksik)} "
+              f"({', '.join(sorted({GEREKLI_IZINLER[x] for x in eksik}))} alınamayacak).")
+    else:
+        print("    Tüm izinler verildi (telefonda onaylandı).")
+    return bilgi, eksik, "kullanıcı onayı"
+
+
+def izin_ekrani_ac() -> bool:
+    """Telefonda Ambar Agent'ın izin ekranını açar (izin pencereleri çıkmazsa elle onay için)."""
+    for komut in (f"am start -a android.intent.action.MAIN -n com.android.settings/"
+                  f".applications.appinfo.AppInfoDashboardActivity -e package {PAKET}",
+                  f"am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{PAKET}"):
+        r = core.adb("shell", komut)
+        if "Error" not in (r.stdout or "") + (r.stderr or ""):
+            print("    Telefonda uygulama bilgisi ekranı açıldı: İzinler > tümünü açın.")
             return True
     return False
 
@@ -744,6 +892,10 @@ def maske_cek(hedef: Path, kaldir_sor=None):
         (oturum / "agent" / "bilgi.json").write_text(json.dumps(bilgi, ensure_ascii=False, indent=1),
                                                     encoding="utf-8")
         print(f"    Bağlandı: {bilgi.get('marka')} {bilgi.get('model')} (Android {bilgi.get('android')})")
+        core.ilerleme(20, "Agent: izinler")
+        bilgi, _eksik, _nasil = izinleri_sagla(ag, bilgi)
+        (oturum / "agent" / "bilgi.json").write_text(json.dumps(bilgi, ensure_ascii=False, indent=1),
+                                                     encoding="utf-8")
         core.ilerleme(40, "Agent: hesaplar")
         hesap = ag.json("hesaplar")
         if not _hata_mi(hesap):
@@ -800,8 +952,13 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
         print(">>> Ambar Agent başlatılıyor (telefonun kilidi açık olmalı)...")
         bilgi = ag.baslat()
         (oturum / "agent" / "bilgi.json").write_text(json.dumps(bilgi, ensure_ascii=False, indent=1), encoding="utf-8")
-        verilmeyen = [p.split(".")[-1] for p, v in bilgi.get("izinler", {}).items() if not v]
         print(f"    Bağlandı: {bilgi.get('marka')} {bilgi.get('model')} (Android {bilgi.get('android')})")
+        core.ilerleme(2, "Agent: izinler")
+        bilgi, eksik_kalan, izin_nasil = izinleri_sagla(ag, bilgi)
+        elle_izin = izin_nasil == "kullanıcı onayı"       # elle verilen izinler kaldırmada silinir
+        (oturum / "agent" / "bilgi.json").write_text(json.dumps(bilgi, ensure_ascii=False, indent=1),
+                                                     encoding="utf-8")
+        verilmeyen = [p.split(".")[-1] for p, v in bilgi.get("izinler", {}).items() if not v]
         dosya_izni = dosya_izni_nasil = None
         if dosyalar:
             # "Tüm dosyalara erişim" veri alınmadan önce istenir: kullanıcı en başta onaylar,
@@ -874,9 +1031,23 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
         core.uygulamalari_al(k)                         # inceleme tablosu için pm listeleri ve kurulum tarihleri
         for ad in ("hesaplar", "bluetooth"):
             s = ag.json(ad)
-            if not _hata_mi(s):
-                (oturum / "agent" / f"{ad}.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
+            if _hata_mi(s):
+                notlar.append(f"{ad}: {s[0]['_hata'][:120]}")
+                continue
+            if ad == "hesaplar":
+                # AccountManager'ın göremediği hesaplar sağlayıcı satırlarından tamamlanır
+                ek = saglayici_hesaplari(ham_kisi, takvimler, etkinlik)
+                var = {(x.get("ad", "").lower(), x.get("tur", "")) for x in s}
+                yeni = [e for e in ek if (e["ad"].lower(), e["tur"]) not in var]
+                s = s + yeni
+                if yeni:
+                    print(f"    {'hesaplar':<14} {len(s)} ({len(yeni)} tanesi rehber/takvim sağlayıcısından)")
+                else:
+                    print(f"    {'hesaplar':<14} {len(s)}")
+            else:
                 print(f"    {ad:<14} {len(s)}")
+            (oturum / "agent" / f"{ad}.json").write_text(json.dumps(s, ensure_ascii=False, indent=1),
+                                                         encoding="utf-8")
         core.hesaplari_al(k)
 
         # --- Oxygen Android Agent ile aynı kapsam: tarayıcı, sözlük, medya üstverisi, RCS, Wi-Fi, ayarlar
@@ -884,6 +1055,7 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
                                      ("sozluk", sozluk_oku, "sozluk.json", 86),
                                      ("medya", medya_oku, "medya.json", 88),
                                      ("rcs", rcs_oku, "rcs.json", 90),
+                                     ("notlar", not_oku, None, 91),
                                      ("wifi", wifi_oku, "wifi.json", 92),
                                      ("sim_agent", sim_oku, "sim_agent.json", 93),
                                      ("ayarlar", ayarlar_oku, None, 93)):
@@ -896,7 +1068,12 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
                 notlar.append(f"{ad}: {type(e).__name__}: {e}")
                 print(f"    {ad:<14} OKUNAMADI ({e})")
                 continue
-            if dosya and kayit:
+            if ad == "notlar" and kayit:
+                core.notlari_yaz([{"metin": n["metin"],
+                                   "olusturma": core._ms_tarih(n["olusturma"]) if n.get("olusturma") else "",
+                                   "degistirme": core._ms_tarih(n["degistirme"]) if n.get("degistirme") else "",
+                                   "_sira": n.get("degistirme") or 0} for n in kayit], oturum / "notlar")
+            elif dosya and kayit:
                 (k / dosya).write_text(json.dumps(kayit, ensure_ascii=False, indent=1), encoding="utf-8")
             sayilar[ad] = len(kayit)
             print(f"    {ad:<14} {len(kayit)} kayıt")
@@ -912,7 +1089,7 @@ def agent_cek(hedef: Path, dosyalar: bool = False, kaldir_sor=None):
                 with open(oturum / "cekilemeyenler.txt", "a", encoding="utf-8") as f:
                     f.write("\n".join(hatalar) + "\n")
     finally:
-        kaldirilsin = _kaldirilsin_mi(kaldir_sor)
+        kaldirilsin = _kaldirilsin_mi(kaldir_sor, oneri=not elle_izin)
         core.ilerleme(95, "Ambar Agent kaldırılıyor" if kaldirilsin else "Ambar Agent telefonda bırakılıyor")
         kaldirildi = ag.bitir(kaldir=kaldirilsin)
         if not kaldirilsin:

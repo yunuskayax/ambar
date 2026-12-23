@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PermissionInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -74,6 +75,7 @@ import java.util.LinkedHashSet;
  *   wifi                  Wi-Fi erişim noktaları: kayıtlı ağlar, bağlı ağ, görünen ağlar
  *   sim                   SIM abonelikleri: numara, operatör, ICCID/IMSI (Android'in izin verdiği kadarıyla,
  *                         dumpsys çıktısındaki maskeleme olmadan)
+ *   izin_iste             eksik izinleri telefonda kullanıcıya sordurur (adb 'pm grant' yapamayan ROM'lar)
  *   dosya_izni durum      "tüm dosyalara erişim" izni var mı
  *   dosya_izni iste       telefonda izin ekranını açar (kullanıcı onayı); izin verilince liste/dosya çalışır
  *   kokler                depolama kökleri (dahili bellek, takılı SD kart) ve boyutları
@@ -103,6 +105,7 @@ public class Ana extends Activity {
         setContentView(ekran());
         anahtar = getIntent().getStringExtra("anahtar");
         guncelle();
+        izinleriSor();                       // eksik izinler varsa kullanıcıya sorulur
         new Thread(new Runnable() { public void run() { sun(); } }, "ambar-sunucu").start();
     }
 
@@ -307,6 +310,8 @@ public class Ana extends Activity {
                     wifi(out);
                 } else if (ad.equals("sim")) {
                     sim(out);
+                } else if (ad.equals("izin_iste")) {
+                    izinIste(out);
                 } else if (ad.equals("dosya_izni")) {
                     dosyaIzni(out, arg);
                 } else if (ad.equals("kokler")) {
@@ -591,6 +596,65 @@ public class Ana extends Activity {
         } catch (Exception e) {
             hata(out, "çevredeki ağlar okunamadı: " + e.getMessage());
         }
+    }
+
+    /** Uygulamanın istediği, kullanıcı onayı gereken (dangerous) ve henüz verilmemiş izinler. */
+    String[] eksikIzinler() {
+        if (Build.VERSION.SDK_INT < 23) return new String[0];
+        java.util.ArrayList<String> eksik = new java.util.ArrayList<String>();
+        try {
+            PackageManager pm = getPackageManager();
+            String[] istenen = pm.getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+            for (String izin : istenen == null ? new String[0] : istenen) {
+                if (checkSelfPermission(izin) == PackageManager.PERMISSION_GRANTED) continue;
+                try {
+                    PermissionInfo bilgi = pm.getPermissionInfo(izin, 0);
+                    int seviye = Build.VERSION.SDK_INT >= 28 ? bilgi.getProtection() : (bilgi.protectionLevel & 0xf);
+                    if (seviye == PermissionInfo.PROTECTION_DANGEROUS) eksik.add(izin);
+                } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return eksik.toArray(new String[0]);
+    }
+
+    /**
+     * Eksik izinleri telefonda kullanıcıya sorar.
+     *
+     * Bazı ROM'larda (Android 15 / HyperOS) adb kabuğunda GRANT_RUNTIME_PERMISSIONS bulunmadığı için
+     * ne "adb install -g" ne de "pm grant" çalışır; izinleri yalnızca kullanıcı verebilir.
+     */
+    void izinleriSor() {
+        final String[] eksik = eksikIzinler();
+        if (eksik.length == 0) return;
+        durum = "Telefonda " + eksik.length + " izin onayı bekleniyor...";
+        guncelle();
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    requestPermissions(eksik, 1);
+                } catch (Exception ignored) { }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int kod, String[] izinler, int[] sonuc) {
+        int verilen = 0;
+        for (int r : sonuc) if (r == PackageManager.PERMISSION_GRANTED) verilen++;
+        String[] kalan = eksikIzinler();
+        durum = kalan.length == 0 ? "İzinler verildi, veri okunabilir"
+                : verilen + " izin verildi, " + kalan.length + " izin bekliyor";
+        guncelle();
+        if (kalan.length > 0 && kalan.length < izinler.length) izinleriSor();   // kalanları tekrar sor
+    }
+
+    /** Bilgisayardan tetiklenen izin isteği: eksikleri sorar ve güncel durumu bildirir. */
+    void izinIste(DataOutputStream out) throws Exception {
+        izinleriSor();
+        String[] eksik = eksikIzinler();
+        JSONArray dizi = new JSONArray();
+        for (String e : eksik) dizi.put(e);
+        cerceve(out, new JSONObject().put("eksik", dizi).put("sayi", eksik.length).toString().getBytes(UTF8));
     }
 
     // ------------------------------------------------------------------ dosyalar

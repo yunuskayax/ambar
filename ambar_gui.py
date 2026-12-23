@@ -645,21 +645,27 @@ class Uygulama(tk.Tk):
                     ("Komple yedek (adb backup olmadan)", "Telefonda onay gerektirmeyen tüm verilerin çıkarılması", "E7B8",
                      lambda h: core.komple_yedek(h, ab_al=False))])
         if a == "agent":
-            def kaldir_sor():
+            def kaldir_sor(oneri=True):
+                ek = ("" if oneri else
+                      "\n\nNOT: Bu cihazda izinler telefondan elle verildi. Ajanı kaldırırsanız o onaylar da "
+                      "silinir ve sonraki çıkarmada yeniden istenir; telefonda bırakmanız önerilir.")
                 return self.ana_threadde(lambda: messagebox.askyesno(
                     "Ambar Agent",
                     "Çıkarma tamamlandı.\n\nAmbar Agent telefondan kaldırılsın mı?\n\n"
                     "Hayır derseniz uygulama telefonda kalır; aynı cihazdan tekrar veri alacaksanız "
-                    "kurulum adımı atlanır. Telefonda iz bırakmamak için 'Evet' seçin.",
-                    icon="question", default="yes"))
+                    "kurulum ve izin adımları atlanır. Telefonda iz bırakmamak için 'Evet' seçin." + ek,
+                    icon="question", default="yes" if oneri else "no"))
             return dict(
                 giris="Bu yöntem, telefona geçici olarak kurulan Ambar Agent uygulamasıyla adb'nin tek başına okuyamadığı "
                       "verileri çıkarmak için tasarlanmıştır.",
                 maddeler=["Android 5.0 - 16 çalıştıran cihazlar desteklenir.",
                           "Telefonda 'USB hata ayıklama' açık olmalı ve bu bilgisayara izin verilmiş olmalıdır. Seçenek "
                           "görünmüyorsa Ayarlar > Telefon hakkında > Yapım numarasına 7 kez dokunarak geliştirici modunu açın.",
-                          "Ambar Agent kurulum sırasında gereken izinleri alır; telefonda tek tek onay gerekmez. Bazı "
-                          "markalarda kurulum onayı veya Play Protect uyarısı çıkar: 'Yükle' / 'Yine de yükle'ye basın.",
+                          "İzinler önce adb ile verilir. Bazı cihazlarda (Android 15 / HyperOS) adb kabuğunda "
+                          "GRANT_RUNTIME_PERMISSIONS bulunmadığı için ne kurulumda (-g) ne de sonradan (pm grant) "
+                          "izin verilebilir; o zaman ajan izinleri telefonda kendisi sorar ve program onay verilene "
+                          "kadar bekler. İzinsiz başlayıp boş veri toplanmaz.",
+                          "Bazı markalarda kurulum onayı veya Play Protect uyarısı çıkar: 'Yükle' / 'Yine de yükle'ye basın.",
                           "Xiaomi / Redmi / POCO: Geliştirici seçenekleri > 'USB ile yükle' açık olmalıdır. "
                           "Bu seçenek açılamıyorsa (Mi hesabı istiyorsa) program APK'yı telefonun İndirilenler "
                           "klasörüne kopyalar; telefonda 'Dosyalar > İndirilenler > AmbarAgent.apk' dosyasına "
@@ -668,7 +674,8 @@ class Uygulama(tk.Tk):
                           "Çıkarma süresince telefonun kilidi açık kalmalıdır; otomatik kilidi geçici olarak kapatın.",
                           "Cihazı uçak moduna almanız önerilir (veri çıkarma USB üzerinden yapılır, internet gerekmez).",
                           "Okunanlar: rehber (kişi fotoğraflarıyla), takvim, çağrı kaydı, SMS, MMS ve ekleri, tüm "
-                          "uygulamaların gerçek adları ve simgeleri, hesaplar, eşleşmiş Bluetooth cihazları.",
+                          "uygulamaların gerçek adları ve simgeleri, hesaplar, eşleşmiş Bluetooth cihazları, "
+                          "not uygulaması paylaşıyorsa notlar.",
                           "Ayrıca: tarayıcı yer imleri ve gezinme geçmişi, kullanıcı sözlüğü, medya dosyası "
                           "üstverisi (çekilme tarihi, konum, süre, çözünürlük; çöp kutusundakiler dahil), "
                           "RCS mesajları, Wi-Fi erişim noktaları ve sistem ayarları.",

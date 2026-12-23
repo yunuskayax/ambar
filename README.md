@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.9.1-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.10.0-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -216,7 +216,9 @@ Dizin, etiketler ve notlar `%LOCALAPPDATA%\Ambar\incele` içinde tutulur; **deli
 
 > **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). Maskeli kayıtlar şu kaynaklarla eşleştirilerek çözülür: telefonun diğer dökümlerindeki açık adresler ve hesap adı/tür çiftleri (`kayitlar/hesap_kaynaklari.txt`), **uygulama adları** (`Fac***ok` → Facebook), Android Agent'ın AccountManager listesi ve **çözülmüş MiBackup verileri** (ör. Facebook kullanıcı numarası uygulamanın ayar dosyasında bulunur). Eşleşme tek değilse kayıt maskeli bırakılır; hiçbir zaman tahmin yazılmaz.
 
-> **Not:** Android 8'den beri bir uygulama, başka uygulamaların hesaplarını yalnızca o hesabın sahibi izin verdiyse görebilir. Bu yüzden Ambar Agent'ın AccountManager listesi Facebook / Instagram gibi hesapları içermez; onlar yukarıdaki diğer kaynaklardan çözülür. Ambar, telefonun diğer dökümlerindeki **açık** adresleri ve `Messenger/com.facebook.messenger` gibi hesap adı/tür çiftlerini `kayitlar/hesap_kaynaklari.txt` dosyasına kaydeder; inceleme programı maskeli adı bunlarla eşleştirip tam değeri gösterir. **Android Agent** hesapları AccountManager'dan okuduğu için adresler maskesiz gelir ve maskeli kayıtların yerine geçer. Agent kullanılmadıysa Ambar, diğer sistem dökümlerindeki adresleri de kaydeder (`kayitlar/hesap_kaynaklari.txt`) ve inceleme programı maskeli adı bunlarla eşleştirir. **Kaynak** sütunu her kaydın nereden çözüldüğünü yazar; çözülemezse "cihaz maskeledi" notu düşülür.
+> **Not:** Android 8'den beri bir uygulama, başka uygulamaların hesaplarını yalnızca o hesabın sahibi izin verdiyse görebilir. Bu yüzden Ambar Agent'ın AccountManager listesi Facebook / Instagram gibi hesapları içermez. Ambar bu boşluğu **rehber ve takvim sağlayıcılarındaki hesap satırlarıyla** kapatır: oradaki `account_name` değerleri maskesizdir ve hesap listesine eklenir.
+
+> **İzinler:** Ajanın izinleri önce adb ile verilir. Bazı cihazlarda (Android 15 / HyperOS) adb kabuğunda `GRANT_RUNTIME_PERMISSIONS` bulunmaz; `adb install -g` de `pm grant` de çalışmaz. Bu durumda **ajan izinleri telefonda kendisi sorar** (Android'in izin pencereleri) ve program onay verilene kadar bekler, gerekirse uygulamanın izin ekranını açar. Böylece izinsiz başlayıp boş hesap/rehber verisi toplanmaz. İzinler elle verildiyse işlem sonunda ajanın telefonda bırakılması önerilir: kaldırılırsa onaylar da silinir. Ambar, telefonun diğer dökümlerindeki **açık** adresleri ve `Messenger/com.facebook.messenger` gibi hesap adı/tür çiftlerini `kayitlar/hesap_kaynaklari.txt` dosyasına kaydeder; inceleme programı maskeli adı bunlarla eşleştirip tam değeri gösterir. **Android Agent** hesapları AccountManager'dan okuduğu için adresler maskesiz gelir ve maskeli kayıtların yerine geçer. Agent kullanılmadıysa Ambar, diğer sistem dökümlerindeki adresleri de kaydeder (`kayitlar/hesap_kaynaklari.txt`) ve inceleme programı maskeli adı bunlarla eşleştirir. **Kaynak** sütunu her kaydın nereden çözüldüğünü yazar; çözülemezse "cihaz maskeledi" notu düşülür.
 
 ### Dışa aktarma sihirbazı
 
