@@ -301,16 +301,26 @@ HESAP_CIFTI = re.compile(r"([^\s/\[\]{}\"']{2,60})/((?:com|www|org|net)\.[\w.]+)
 
 
 def maske_coz(ad: str, adaylar: dict):
-    """'ahmet***5@gmail.com' gibi maskeli adı, başka kaynaklardaki açık adreslerle eşleştirir.
-    Tek bir aday eşleşirse (tam adres, kaynak) döner; aksi halde (None, None)."""
+    """
+    'ahmet***5@gmail.com' gibi maskeli adı, başka kaynaklardaki açık değerlerle eşleştirir.
+
+    Maskeleme karakter sayısını korur (cihazda doğrulandı: 20->20, 9->9, 8->8), bu yüzden önce aynı
+    uzunluktaki adaylara bakılır; 'Fac***ok' için "Facebook" ile "faces.voice.routing" arasındaki
+    karışıklık böyle çözülür. Aynı uzunlukta aday yoksa uzunluk gözetmeden aranır. Her iki durumda da
+    tek bir aday kalmalıdır; birden çok eşleşme varsa kayıt maskeli bırakılır.
+    """
     if "*" not in ad:
         return None, None
     desen = re.compile(".+".join(re.escape(x) for x in re.split(r"\*+", ad)), re.I)
-    bulunan = {}
+    esit, diger = {}, {}
     for aday, kaynak in adaylar.items():
-        if desen.fullmatch(aday):
-            bulunan.setdefault(aday.lower(), (aday, kaynak))
-    return next(iter(bulunan.values())) if len(bulunan) == 1 else (None, None)
+        if not desen.fullmatch(aday):
+            continue
+        (esit if len(aday) == len(ad) else diger).setdefault(aday.lower(), (aday, kaynak))
+    for bulunan in (esit, diger):
+        if len(bulunan) == 1:
+            return next(iter(bulunan.values()))
+    return None, None
 
 
 def _maske_deseni(ad: str, tek_sozcuk=False):
@@ -339,6 +349,7 @@ def _dosyalardan_adaylar(kok: Path, maskeli: list[str], sinir_bayt=400 * 1024 * 
     bulunan, okunan = {}, 0
     klasorler = [k for k in (kok / "cozulen", kok / "agent", kok / "kayitlar") if k.is_dir()]
     for klasor in klasorler:
+        etiket = klasor.name
         for p in klasor.rglob("*"):
             if okunan >= sinir_bayt:
                 return bulunan
@@ -356,7 +367,7 @@ def _dosyalardan_adaylar(kok: Path, maskeli: list[str], sinir_bayt=400 * 1024 * 
                 for m in desen.finditer(metin):
                     deger = m.group(0)
                     if "*" not in deger and deger != ad:
-                        bulunan.setdefault(deger, f"cozulen/{p.name}")
+                        bulunan.setdefault(deger, f"{etiket}/{p.name}")
     return bulunan
 
 
@@ -464,8 +475,11 @@ def _sim_yaz(db, cid, kok: Path):
                                (cid, sid)).fetchone()
             mevcut = dict(zip(AGENT_KOLON, satir)) if satir else None    # dizin kurulurken row_factory yok
             if mevcut is None:
-                db.execute("INSERT INTO sim_kartlari(cikarma,sub_id,durum,operator,gorunen_ad,numara,iccid,imsi,"
-                           "mcc_mnc,ulke,tur,wifi_arama,kart,kaynak) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                if not (sid or a.get("iccId") or a.get("number")):
+                    continue            # tanımlayıcısı olmayan kayıt satır açmaz
+                # OR IGNORE: aynı abonelik birden çok çıkarmada geçebilir (u_sim benzersizliği)
+                db.execute("INSERT OR IGNORE INTO sim_kartlari(cikarma,sub_id,durum,operator,gorunen_ad,numara,"
+                           "iccid,imsi,mcc_mnc,ulke,tur,wifi_arama,kart,kaynak) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                            (cid, *_sim_satiri(a, f"{etiket} (maskesiz)")))
                 continue
             guncel, cozulen = {}, []
@@ -723,6 +737,8 @@ def dizin_olustur(db: sqlite3.Connection, cikarmalar: list[dict], durum=None):
                             adaylar.setdefault(ad, f"{alt}/{tp.name}")
         # Ambar Agent AccountManager'dan okur: adresler MASKESİZ gelir (dumpsys'in a***@x.com'u yerine geçer)
         for r in _json(kok / "agent" / "hesaplar.json", []) or []:
+            if (r.get("tur") or "").upper() == "LOCAL" or (r.get("ad") or "").lower().startswith("account_name"):
+                continue                      # yerel takvim/rehber kaydı: gerçek hesap değil
             if r.get("ad"):
                 hesaplar.append((r["ad"].strip(), (r.get("tur") or "").strip(), "Ambar Agent (maskesiz)"))
                 adaylar.setdefault(r["ad"].strip(), "Ambar Agent")

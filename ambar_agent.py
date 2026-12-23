@@ -629,6 +629,8 @@ def saglayici_hesaplari(*satir_listeleri) -> list[dict]:
             tur = (r.get("account_type") or "").strip()
             if not ad or "*" in ad or (ad.lower(), tur) in gorulen:
                 continue
+            if tur.upper() == "LOCAL" or ad.lower().startswith("account_name"):
+                continue                     # yerel takvim/rehber: gerçek bir hesap değil
             gorulen.add((ad.lower(), tur))
             out.append({"ad": ad, "tur": tur, "kaynak": "sağlayıcı (rehber/takvim)"})
     return out

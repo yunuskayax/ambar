@@ -10,7 +10,7 @@ Android telefonlardan ADB ile tek tıkla veri alın: telefonun içindeki her şe
 
 Dahili depolama · Rehber, takvim, MMS, tarayıcı, medya, Wi-Fi ve tüm dosyalar (Agent) · WhatsApp (çoklu hesap, Oxygen uyumlu) · SIM / UICC · Xiaomi Notlar · APK'lar · SHA-256
 
-![Sürüm](https://img.shields.io/badge/sürüm-2.10.0-f59e0b)
+![Sürüm](https://img.shields.io/badge/sürüm-2.10.1-f59e0b)
 ![Platform](https://img.shields.io/badge/platform-Windows-3b82f6)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
@@ -214,7 +214,7 @@ verilerinin yanında telefondaki **tüm dosyaları** da ajan üzerinden alır.
 
 Dizin, etiketler ve notlar `%LOCALAPPDATA%\Ambar\incele` içinde tutulur; **delil klasörlerine hiçbir şey yazılmaz**.
 
-> **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). Maskeli kayıtlar şu kaynaklarla eşleştirilerek çözülür: telefonun diğer dökümlerindeki açık adresler ve hesap adı/tür çiftleri (`kayitlar/hesap_kaynaklari.txt`), **uygulama adları** (`Fac***ok` → Facebook), Android Agent'ın AccountManager listesi ve **çözülmüş MiBackup verileri** (ör. Facebook kullanıcı numarası uygulamanın ayar dosyasında bulunur). Eşleşme tek değilse kayıt maskeli bırakılır; hiçbir zaman tahmin yazılmaz.
+> **Hesaplar:** Bazı ROM'lar (ör. MIUI) `dumpsys account` çıktısında hesap adlarını maskeler (`ahmet***5@gmail.com`). Maskeleme karakter sayısını korur (`Fac***ok` = 8 karakter → `Facebook`); Ambar önce aynı uzunluktaki adaylara bakar, böylece benzer adlar karışmaz. Maskeli kayıtlar şu kaynaklarla eşleştirilerek çözülür: telefonun diğer dökümlerindeki açık adresler ve hesap adı/tür çiftleri (`kayitlar/hesap_kaynaklari.txt`), **uygulama adları** (`Fac***ok` → Facebook), Android Agent'ın AccountManager listesi ve **çözülmüş MiBackup verileri** (ör. Facebook kullanıcı numarası uygulamanın ayar dosyasında bulunur). Eşleşme tek değilse kayıt maskeli bırakılır; hiçbir zaman tahmin yazılmaz.
 
 > **Not:** Android 8'den beri bir uygulama, başka uygulamaların hesaplarını yalnızca o hesabın sahibi izin verdiyse görebilir. Bu yüzden Ambar Agent'ın AccountManager listesi Facebook / Instagram gibi hesapları içermez. Ambar bu boşluğu **rehber ve takvim sağlayıcılarındaki hesap satırlarıyla** kapatır: oradaki `account_name` değerleri maskesizdir ve hesap listesine eklenir.
 
